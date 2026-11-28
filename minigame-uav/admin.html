@@ -36,7 +36,7 @@
       </div>
       <p class="form-error" id="gateError" hidden></p>
       <button type="submit" class="btn btn-primary btn-block">Đăng nhập</button>
-      <p class="gate-hint" id="gateHint">Đăng nhập bằng <b>tài khoản Ban Tổ chức</b> được chủ dự án cấp (xem HUONG-DAN-DEPLOY.md).</p>
+      <p class="gate-hint" id="gateHint">Đăng nhập bằng <b>tài khoản Ban Tổ chức</b> do người phụ trách kỹ thuật cấp.</p>
     </form>
   </div>
 
@@ -58,11 +58,37 @@
     </header>
 
     <div class="demo-banner" id="demoBanner" hidden>
-      ⚠️ Chưa kết nối database — đang hiển thị <b>dữ liệu Demo trên máy này</b>.
-      Làm theo <b>HUONG-DAN-DEPLOY.md</b> để xem dữ liệu thật của sinh viên.
+      ⚠️ Không kết nối được máy chủ — đang hiển thị <b>dữ liệu Demo trên máy này</b>.
     </div>
 
     <div class="admin-stats" id="adminStats"></div>
+
+    <!-- Cổng mở/đóng sự kiện + dọn dữ liệu -->
+    <section class="card admin-card" id="scheduleCard">
+      <div class="admin-card-head">
+        <h2>🚪 Cổng sự kiện — <span class="gate-badge closed" id="gateStateBadge">🔒 ĐANG ĐÓNG</span></h2>
+      </div>
+      <p class="admin-note">Sinh viên chỉ <b>đăng ký và thi</b> khi cổng đang MỞ. Đặt giờ mở/đóng rồi bấm <b>Lưu lịch cổng</b> — có thể sửa bất cứ lúc nào (kể cả trong sự kiện), thí sinh đang mở trang sẽ thấy ngay trong 30 giây.</p>
+      <form class="form schedule-form" id="scheduleForm" novalidate>
+        <div class="field">
+          <label for="opensAt">Mở cổng lúc <i>*</i></label>
+          <input type="datetime-local" id="opensAt" required />
+        </div>
+        <div class="field">
+          <label for="closesAt">Đóng cổng lúc <i>*</i></label>
+          <input type="datetime-local" id="closesAt" required />
+        </div>
+      </form>
+      <p class="form-error" id="scheduleError" hidden></p>
+      <div class="form-actions">
+        <button type="button" class="btn btn-primary" id="btnSaveSchedule">💾 Lưu lịch cổng</button>
+      </div>
+      <div class="danger-zone">
+        <b>Dọn dữ liệu (dùng sau khi test hoặc làm lại từ đầu)</b>
+        <p class="admin-note small">Xoá sạch <b>mọi kết quả thi</b> và <b>lượt đăng ký</b> — bảng vàng về 0. Bộ câu hỏi và câu hỏi tọa đàm giữ nguyên. KHÔNG thể hoàn tác!</p>
+        <button class="btn btn-danger" id="btnResetData">🗑 Xoá dữ liệu người chơi &amp; đăng ký</button>
+      </div>
+    </section>
 
     <!-- Bộ câu hỏi minigame (Ban Tổ chức tự quản) -->
     <section class="card admin-card" id="quizQuestionsCard">
@@ -106,12 +132,12 @@
       <p class="admin-note">Xếp hạng theo Kế hoạch Workshop: <b>số câu đúng</b> cao nhất, cùng số câu đúng thì <b>thời gian nhanh hơn</b>. Mỗi người tính kết quả tốt nhất.</p>
       <div class="lb-table-wrap">
         <table class="admin-table" id="scoresTable">
-          <thead><tr><th>#</th><th>Họ tên</th><th>Trường</th><th>Câu đúng</th><th>Thời gian</th><th>Điểm</th><th>Vi phạm</th><th>Ghi nhận lúc</th></tr></thead>
+          <thead><tr><th>#</th><th>Họ tên</th><th>Trường</th><th>SĐT</th><th>Câu đúng</th><th>Thời gian</th><th>Điểm</th><th>Vi phạm</th><th>Ghi nhận lúc</th></tr></thead>
           <tbody id="scoresBody"></tbody>
         </table>
         <div class="lb-empty" id="scoresEmpty" hidden>Chưa có kết quả nào.</div>
       </div>
-      <p class="admin-note small">📞 Số điện thoại của thí điểm hiển thị riêng tư — chỉ xem trong Supabase Dashboard → Table Editor → players (an toàn, người ngoài không thấy).</p>
+      <p class="admin-note small">📞 Số điện thoại chỉ hiển thị ở trang quản trị này (người ngoài không xem được) — dùng để liên hệ trao giải.</p>
     </section>
 
     <!-- Câu hỏi sinh viên -->
@@ -146,7 +172,6 @@
     <p class="live-foot">Cập nhật tự động mỗi 5 giây — Workshop UAV 2026</p>
   </div>
 
-  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/dist/umd/supabase.min.js"></script>
   <script src="js/config.js"></script>
   <script src="js/admin.js"></script>
 </body>

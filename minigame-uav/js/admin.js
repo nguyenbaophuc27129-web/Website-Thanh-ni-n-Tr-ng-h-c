@@ -1,22 +1,45 @@
 /* ============================================================
    TRANG QUẢN TRỊ — Workshop UAV 2026 (admin.html)
-   Ban Tổ chức: đăng nhập bằng email + mật khẩu (Supabase Auth)
-   — tự quản bộ câu hỏi minigame + xem toàn bộ dữ liệu + xuất Excel
+   Ban Tổ chức: đăng nhập bằng email + mật khẩu (tài khoản trong
+   database máy chủ) — tự quản bộ câu hỏi minigame, cổng mở/đóng
+   sự kiện, xem toàn bộ dữ liệu + xuất Excel.
    ============================================================ */
 
 'use strict';
 
 const $ = (sel) => document.querySelector(sel);
 
-let db = null;
-let demoMode = true;
-let authReady = false;
-try {
-  if (CONFIG.SUPABASE_URL && CONFIG.SUPABASE_ANON_KEY && window.supabase) {
-    db = window.supabase.createClient(CONFIG.SUPABASE_URL, CONFIG.SUPABASE_ANON_KEY);
-    demoMode = false;
+let demoMode = false;
+
+/* ---------- Kết nối API ---------- */
+const TOKEN_KEY = 'uav_admin_token';
+const getToken = () => localStorage.getItem(TOKEN_KEY) || '';
+const setToken = (t) => { t ? localStorage.setItem(TOKEN_KEY, t) : localStorage.removeItem(TOKEN_KEY); };
+
+function apiAuth(path, opts = {}) {
+  opts.headers = Object.assign({}, opts.headers, { Authorization: 'Bearer ' + getToken() });
+  if (opts.body) opts.headers['Content-Type'] = 'application/json';
+  return fetch(CONFIG.API_BASE + '/api' + path, {
+    method: opts.method || 'GET',
+    headers: opts.headers,
+    body: opts.body ? JSON.stringify(opts.body) : undefined,
+  }).then(async (res) => {
+    let data = null;
+    try { data = await res.json(); } catch (_) { /* body rỗng */ }
+    return { ok: res.ok, status: res.status, data };
+  });
+}
+
+// Phiên hết hạn: xoá token và về màn đăng nhập
+function handleUnauth(r) {
+  if (r && r.status === 401) {
+    setToken('');
+    sessionStorage.removeItem('uav_admin_email');
+    location.reload();
+    return true;
   }
-} catch (e) { console.error(e); }
+  return false;
+}
 
 /* ---------- Tiện ích ---------- */
 function escapeHTML(str) {
@@ -47,6 +70,29 @@ function fmtTime(iso) {
   return d.toLocaleString('vi-VN', { hour: '2-digit', minute: '2-digit', day: '2-digit', month: '2-digit' });
 }
 
+// ISO -> giá trị cho <input type="datetime-local"> theo giờ máy
+function isoToLocalInput(iso) {
+  if (!iso) return '';
+  const d = new Date(iso);
+  const pad = (n) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
+}
+
+function setGateBadge(state) {
+  const b = $('#gateStateBadge');
+  if (!b) return;
+  if (state === 'open') {
+    b.textContent = '🟢 ĐANG MỞ';
+    b.className = 'gate-badge open';
+  } else if (state === 'ended') {
+    b.textContent = '🏁 ĐÃ KẾT THÚC';
+    b.className = 'gate-badge ended';
+  } else {
+    b.textContent = '🔒 ĐANG ĐÓNG';
+    b.className = 'gate-badge closed';
+  }
+}
+
 /* ---------- Đăng nhập Ban Tổ chức ---------- */
 const gateError = (msg) => {
   const el = $('#gateError');
@@ -54,52 +100,82 @@ const gateError = (msg) => {
   el.hidden = false;
 };
 
-(function initGate() {
+$('#gateForm').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  $('#gateError').hidden = true;
+  const btn = $('#gateForm button[type=submit]');
+  btn.disabled = true;
+  btn.textContent = 'Đang đăng nhập...';
+
+  const email = $('#gateEmail').value.trim();
+  const pass = $('#gatePass').value;
+
   if (demoMode) {
-    // Chưa nối database: giữ cổng mật khẩu demo đơn giản
+    // Không gọi được máy chủ: cổng mật khẩu demo đơn giản
+    if (pass === String(CONFIG.ADMIN_PASSWORD)) {
+      sessionStorage.setItem('uav_admin_ok', '1');
+      openAdmin();
+      return;
+    }
+    gateError('⚠️ Mật khẩu demo chưa đúng. Thử lại nhé!');
+    btn.disabled = false;
+    btn.textContent = 'Đăng nhập';
+    return;
+  }
+
+  try {
+    const r = await apiAuth('/admin/login', { method: 'POST', body: { email, password: pass } });
+    if (r.ok && r.data && r.data.token) {
+      setToken(r.data.token);
+      sessionStorage.setItem('uav_admin_email', r.data.email || email);
+      openAdmin();
+      return;
+    }
+    if (r.status === 401) gateError('⚠️ Email hoặc mật khẩu chưa đúng. Thử lại nhé!');
+    else if (r.status === 429) gateError('⚠️ Đăng nhập sai quá nhiều lần — đợi 10 phút rồi thử lại.');
+    else gateError('⚠️ ' + ((r.data && r.data.error) || 'Không đăng nhập được.'));
+  } catch (_) {
+    // Mất kết nối giữa chừng -> rơi về demo nếu mật khẩu demo khớp
+    if (pass === String(CONFIG.ADMIN_PASSWORD)) {
+      demoMode = true;
+      sessionStorage.setItem('uav_admin_ok', '1');
+      openAdmin();
+      return;
+    }
+    gateError('⚠️ Không kết nối được máy chủ. Kiểm tra mạng rồi thử lại.');
+  }
+  btn.disabled = false;
+  btn.textContent = 'Đăng nhập';
+});
+
+// Khởi động: kiểm tra máy chủ + khôi phục phiên cũ
+(async function initGate() {
+  try {
+    const r = await fetch(CONFIG.API_BASE + '/api/status');
+    if (!r.ok) throw new Error('status ' + r.status);
+  } catch (_) {
+    demoMode = true;
     $('#gateEmailField').hidden = true;
-    $('#gateHint').innerHTML = 'Chưa kết nối database — đang chạy <b>chế độ Demo</b>. Mật khẩu demo đặt trong <b>js/config.js</b> (ADMIN_PASSWORD).';
-    $('#gateForm').addEventListener('submit', (e) => {
-      e.preventDefault();
-      if ($('#gatePass').value === String(CONFIG.ADMIN_PASSWORD)) {
-        sessionStorage.setItem('uav_admin_ok', '1');
-        openAdmin();
-      } else gateError('⚠️ Mật khẩu chưa đúng. Thử lại nhé!');
-    });
+    $('#gateHint').innerHTML = 'Chưa kết nối được máy chủ — đang chạy <b>chế độ Demo</b>. Mật khẩu demo đặt trong <b>js/config.js</b>.';
     if (sessionStorage.getItem('uav_admin_ok') === '1') openAdmin();
     return;
   }
 
-  // Đã nối database: đăng nhập bằng tài khoản Supabase (email + mật khẩu)
-  db.auth.getSession().then(({ data }) => {
-    authReady = true;
-    if (data && data.session) openAdmin();
-  });
-
-  $('#gateForm').addEventListener('submit', async (e) => {
-    e.preventDefault();
-    $('#gateError').hidden = true;
-    const btn = $('#gateForm button[type=submit]');
-    btn.disabled = true;
-    btn.textContent = 'Đang đăng nhập...';
-    const email = $('#gateEmail').value.trim();
-    const pass = $('#gatePass').value;
-    const { error } = await db.auth.signInWithPassword({ email, password: pass });
-    btn.disabled = false;
-    btn.textContent = 'Đăng nhập';
-    if (error) {
-      gateError(error.message === 'Invalid login credentials'
-        ? '⚠️ Email hoặc mật khẩu chưa đúng. Thử lại nhé!'
-        : '⚠️ ' + error.message);
-      return;
-    }
-    sessionStorage.setItem('uav_admin_email', email);
-    openAdmin();
-  });
+  if (getToken()) {
+    try {
+      const r = await apiAuth('/admin/me');
+      if (r.ok && r.data && r.data.email) {
+        sessionStorage.setItem('uav_admin_email', r.data.email);
+        openAdmin();
+        return;
+      }
+      if (r.status === 401) setToken(''); // phiên hết hạn
+    } catch (_) { /* về màn đăng nhập */ }
+  }
 })();
 
-$('#btnLogout').addEventListener('click', async () => {
-  if (!demoMode && db) await db.auth.signOut();
+$('#btnLogout').addEventListener('click', () => {
+  setToken('');
   sessionStorage.removeItem('uav_admin_ok');
   sessionStorage.removeItem('uav_admin_email');
   location.reload();
@@ -115,10 +191,12 @@ function openAdmin() {
   $('#adminWrap').hidden = false;
   if (demoMode) {
     $('#demoBanner').hidden = false;
-    $('#quizQuestionsCard').hidden = true; // quản lý câu hỏi chỉ có ở chế độ database
+    $('#quizQuestionsCard').hidden = true; // quản lý câu hỏi chỉ có ở chế độ máy chủ
+    $('#scheduleCard').hidden = true;      // cổng + dọn dữ liệu cũng vậy
   } else {
     const email = sessionStorage.getItem('uav_admin_email');
     if (email) $('#adminWho').textContent = email;
+    loadSchedule();
   }
   loadAll();
   loadQuizQuestions();
@@ -146,7 +224,7 @@ async function loadAll() {
   regCountData = await loadRegCount();
   render();
   $('#adminStatus').textContent =
-    (demoMode ? 'Chế độ Demo (máy này) — ' : 'Kết nối SQL thật — ') +
+    (demoMode ? 'Chế độ Demo (máy này) — ' : 'Kết nối SQL máy chủ — ') +
     'cập nhật lúc ' + new Date().toLocaleTimeString('vi-VN');
   if (!$('#liveOverlay').hidden) renderLiveBoard();
 }
@@ -156,10 +234,13 @@ async function loadRegCount() {
     try { return parseInt(localStorage.getItem('uav_demo_regs') || '0', 10) || 0; }
     catch (_) { return 0; }
   }
-  const { count, error } = await db.from('registrations')
-    .select('*', { count: 'exact', head: true });
-  if (error) { console.error(error); return regCountData; }
-  return count || 0;
+  const r = await apiAuth('/admin/registrations-count');
+  if (!r.ok) {
+    handleUnauth(r);
+    console.error(r.data);
+    return regCountData;
+  }
+  return (r.data && r.data.count) || 0;
 }
 
 async function fetchScores() {
@@ -167,23 +248,12 @@ async function fetchScores() {
     try { return JSON.parse(localStorage.getItem('uav_demo_scores') || '[]'); }
     catch (_) { return []; }
   }
-  // Ưu tiên đọc bảng players (kèm số lần vi phạm + log đáp án — cần PATCH-LOG.sql)
-  const p = await db.from('players')
-    .select('name, school, correct_count, total_questions, duration_seconds, score, violations, answer_log, created_at')
-    .order('correct_count', { ascending: false })
-    .order('duration_seconds', { ascending: true })
-    .order('created_at', { ascending: true })
-    .limit(2000);
-  if (!p.error) return p.data || [];
-  // Chưa chạy PATCH-LOG.sql / chưa đủ quyền đọc -> dùng view công khai (không có cột mới)
-  const { data, error } = await db.from('v_leaderboard')
-    .select('name, school, correct_count, total_questions, duration_seconds, score, created_at')
-    .order('correct_count', { ascending: false })
-    .order('duration_seconds', { ascending: true })
-    .order('created_at', { ascending: true })
-    .limit(2000);
-  if (error) { console.error(error); showToast('Lỗi tải bảng vàng', 'error'); return []; }
-  return data || [];
+  const r = await apiAuth('/admin/players');
+  if (!r.ok) {
+    if (!handleUnauth(r)) { console.error(r.data); showToast('Lỗi tải bảng vàng', 'error'); }
+    return [];
+  }
+  return r.data || [];
 }
 
 async function fetchQuestions() {
@@ -191,13 +261,93 @@ async function fetchQuestions() {
     try { return JSON.parse(localStorage.getItem('uav_demo_questions') || '[]'); }
     catch (_) { return []; }
   }
-  const { data, error } = await db.from('questions')
-    .select('name, school, content, created_at')
-    .order('created_at', { ascending: false })
-    .limit(2000);
-  if (error) { console.error(error); showToast('Lỗi tải câu hỏi', 'error'); return []; }
-  return data || [];
+  try {
+    const r = await apiAuth('/questions');
+    if (!r.ok) { console.error(r.data); showToast('Lỗi tải câu hỏi', 'error'); return []; }
+    return r.data || [];
+  } catch (e) {
+    console.error(e);
+    return [];
+  }
 }
+
+/* ---------- Cổng sự kiện (lịch mở/đóng) ---------- */
+async function loadSchedule() {
+  if (demoMode) return;
+  try {
+    const r = await apiAuth('/admin/schedule');
+    if (!r.ok) { handleUnauth(r); return; }
+    $('#opensAt').value = isoToLocalInput(r.data.opens_at);
+    $('#closesAt').value = isoToLocalInput(r.data.closes_at);
+    setGateBadge(r.data.state);
+  } catch (_) { /* bỏ qua, lần làm mới sau thử lại */ }
+}
+
+$('#btnSaveSchedule').addEventListener('click', async () => {
+  const err = $('#scheduleError');
+  err.hidden = true;
+  const opens = $('#opensAt').value;
+  const closes = $('#closesAt').value;
+  if (!opens || !closes) {
+    err.textContent = '⚠️ Cần chọn cả giờ mở và giờ đóng.';
+    err.hidden = false;
+    return;
+  }
+  if (new Date(closes) <= new Date(opens)) {
+    err.textContent = '⚠️ Giờ đóng cổng phải sau giờ mở.';
+    err.hidden = false;
+    return;
+  }
+  const btn = $('#btnSaveSchedule');
+  btn.disabled = true;
+  btn.textContent = 'Đang lưu...';
+  try {
+    const r = await apiAuth('/admin/schedule', {
+      method: 'PUT',
+      body: { opens_at: new Date(opens).toISOString(), closes_at: new Date(closes).toISOString() },
+    });
+    if (!r.ok) {
+      if (!handleUnauth(r)) {
+        err.textContent = '⚠️ ' + ((r.data && r.data.error) || 'Không lưu được lịch.');
+        err.hidden = false;
+      }
+    } else {
+      setGateBadge(r.data.state);
+      showToast('Đã lưu lịch cổng — ' + (r.data.state === 'open' ? 'cổng đang MỞ' : r.data.state === 'ended' ? 'cổng đã kết thúc' : 'cổng đang ĐÓNG'), 'success');
+    }
+  } catch (_) {
+    err.textContent = '⚠️ Không kết nối được máy chủ.';
+    err.hidden = false;
+  }
+  btn.disabled = false;
+  btn.textContent = '💾 Lưu lịch cổng';
+});
+
+/* ---------- Xoá sạch dữ liệu người chơi & đăng ký ---------- */
+$('#btnResetData').addEventListener('click', async () => {
+  if (!confirm('XOÁ TOÀN BỘ kết quả thi và lượt đăng ký?\nBảng vàng sẽ về 0 — KHÔNG thể hoàn tác!')) return;
+  const typed = prompt('Để xác nhận, hãy gõ chữ XOA vào ô bên dưới rồi bấm OK:');
+  if (typed !== 'XOA') {
+    showToast('Đã huỷ — không xoá gì cả.');
+    return;
+  }
+  const btn = $('#btnResetData');
+  btn.disabled = true;
+  btn.textContent = 'Đang xoá...';
+  try {
+    const r = await apiAuth('/admin/reset', { method: 'POST' });
+    if (!r.ok) {
+      if (!handleUnauth(r)) showToast('Không xoá được: ' + ((r.data && r.data.error) || 'lỗi máy chủ'), 'error');
+    } else {
+      showToast('Đã xoá sạch dữ liệu người chơi & đăng ký', 'success');
+      loadAll();
+    }
+  } catch (_) {
+    showToast('Không kết nối được máy chủ.', 'error');
+  }
+  btn.disabled = false;
+  btn.textContent = '🗑 Xoá dữ liệu người chơi & đăng ký';
+});
 
 /* ---------- LIVE realtime (kiểu Kahoot) ---------- */
 function liveRanked() {
@@ -260,11 +410,9 @@ let quizQuestionsData = [];
 
 async function loadQuizQuestions() {
   if (demoMode) return;
-  const { data, error } = await db.from('quiz_questions')
-    .select('*')
-    .order('created_at', { ascending: true });
-  if (error) { console.error(error); showToast('Lỗi tải bộ câu hỏi', 'error'); return; }
-  quizQuestionsData = data || [];
+  const r = await apiAuth('/admin/quiz-questions');
+  if (!r.ok) { handleUnauth(r); console.error(r.data); showToast('Lỗi tải bộ câu hỏi', 'error'); return; }
+  quizQuestionsData = r.data || [];
   renderQuizQuestions();
 }
 
@@ -321,31 +469,41 @@ $('#qqForm').addEventListener('submit', async (e) => {
   const btn = $('#qqForm button[type=submit]');
   btn.disabled = true;
   btn.textContent = 'Đang lưu...';
-  const { error } = await db.from('quiz_questions').insert({
-    q, a1, a2, a3: a3 || null, a4: a4 || null, c,
-  });
-  btn.disabled = false;
-  btn.textContent = '💾 Lưu câu hỏi';
-  if (error) {
-    err.textContent = error.code === '42501'
-      ? '⚠️ Email này chưa được cấp quyền quản trị (phải có trong bảng admin_emails).'
-      : '⚠️ Lưu lỗi: ' + error.message;
+  try {
+    const r = await apiAuth('/admin/quiz-questions', {
+      method: 'POST',
+      body: { q, a1, a2, a3: a3 || null, a4: a4 || null, c },
+    });
+    if (!r.ok) {
+      err.textContent = r.status === 401
+        ? '⚠️ Phiên đăng nhập hết hạn — đăng nhập lại nhé!'
+        : '⚠️ Lưu lỗi: ' + ((r.data && r.data.error) || 'không rõ nguyên nhân');
+      err.hidden = false;
+      btn.disabled = false;
+      btn.textContent = '💾 Lưu câu hỏi';
+      return;
+    }
+  } catch (_) {
+    err.textContent = '⚠️ Không kết nối được máy chủ.';
     err.hidden = false;
+    btn.disabled = false;
+    btn.textContent = '💾 Lưu câu hỏi';
     return;
   }
   $('#qqForm').reset();
   document.querySelector('input[name=qqCorrect][value="0"]').checked = true;
+  btn.disabled = false;
+  btn.textContent = '💾 Lưu câu hỏi';
   showToast('Đã thêm câu hỏi mới', 'success');
   loadQuizQuestions();
 });
 
 async function deleteQuizQuestion(id) {
   if (!confirm('Xóa câu hỏi này khỏi bộ câu hỏi minigame?')) return;
-  const { error } = await db.from('quiz_questions').delete().eq('id', id);
-  if (error) {
-    showToast(error.code === '42501'
-      ? 'Email này chưa được cấp quyền quản trị.'
-      : 'Xóa lỗi: ' + error.message, 'error');
+  const r = await apiAuth('/admin/quiz-questions/' + id, { method: 'DELETE' });
+  if (!r.ok) {
+    handleUnauth(r);
+    showToast('Xóa lỗi: ' + ((r.data && r.data.error) || 'không rõ nguyên nhân'), 'error');
     return;
   }
   showToast('Đã xóa câu hỏi', 'success');
@@ -384,6 +542,7 @@ function render() {
         <td>${i + 1}</td>
         <td class="name">${escapeHTML(row.name)}${i < 3 ? [' 🥇', ' 🥈', ' 🥉'][i] : ''}</td>
         <td class="t-muted">${escapeHTML(row.school)}</td>
+        <td class="t-muted">${escapeHTML(row.phone || '')}</td>
         <td class="t-center">${row.correct_count}/${row.total_questions}</td>
         <td class="t-muted">${fmtDuration(row.duration_seconds)}</td>
         <td class="t-center t-score">${row.score}</td>
@@ -436,8 +595,8 @@ $('#btnExportScores').addEventListener('click', () => {
   if (!ranked.length) return showToast('Chưa có dữ liệu để xuất', 'error');
   downloadCSV(
     'bang-vang-uav-2026.csv',
-    ['Hạng', 'Họ tên', 'Trường', 'Câu đúng', 'Tổng câu', 'Thời gian (giây)', 'Điểm', 'Thời điểm'],
-    ranked.map((r, i) => [i + 1, r.name, r.school, r.correct_count, r.total_questions, r.duration_seconds, r.score, fmtTime(r.created_at)])
+    ['Hạng', 'Họ tên', 'Trường', 'SĐT', 'Câu đúng', 'Tổng câu', 'Thời gian (giây)', 'Điểm', 'Vi phạm', 'Thời điểm'],
+    ranked.map((r, i) => [i + 1, r.name, r.school, r.phone || '', r.correct_count, r.total_questions, r.duration_seconds, r.score, r.violations || 0, fmtTime(r.created_at)])
   );
 });
 
@@ -450,7 +609,7 @@ $('#btnExportQuestions').addEventListener('click', () => {
   );
 });
 
-// Log chi tiết từng lần chọn đáp án (cột answer_log — cần PATCH-LOG.sql)
+// Log chi tiết từng lần chọn đáp án (cột answer_log)
 $('#btnExportAnswers').addEventListener('click', () => {
   const rows = [];
   for (const r of scoresData) {
@@ -466,7 +625,7 @@ $('#btnExportAnswers').addEventListener('click', () => {
       ]);
     }
   }
-  if (!rows.length) return showToast('Chưa có log đáp án — cần chạy PATCH-LOG.sql và thí sinh thi từ bản mới', 'error');
+  if (!rows.length) return showToast('Chưa có log đáp án nào (log xuất hiện khi thí sinh thi từ bản mới)', 'error');
   downloadCSV(
     'log-dap-an-uav-2026.csv',
     ['Họ tên', 'Trường', 'Câu số', 'Câu hỏi', 'Đáp án chọn', 'Kết quả', 'Giây còn lại', 'Thời điểm chọn'],

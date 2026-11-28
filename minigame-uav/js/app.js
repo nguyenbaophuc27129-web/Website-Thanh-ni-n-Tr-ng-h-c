@@ -4,31 +4,99 @@
 
 'use strict';
 
-/* ---------- Khởi tạo database (Supabase) ---------- */
-let db = null;       // Supabase client
-let demoMode = true; // true = chưa kết nối DB -> lưu localStorage
+/* ---------- Kết nối API máy chủ (/api/* -> service minigame-api) ---------- */
+let demoMode = false; // true = API không gọi được -> lưu localStorage
 
-if (CONFIG.SUPABASE_URL && CONFIG.SUPABASE_ANON_KEY && window.supabase) {
+async function api(path, opts = {}) {
+  const res = await fetch(CONFIG.API_BASE + '/api' + path, {
+    method: opts.method || 'GET',
+    headers: opts.body ? { 'Content-Type': 'application/json' } : undefined,
+    body: opts.body ? JSON.stringify(opts.body) : undefined,
+  });
+  let data = null;
+  try { data = await res.json(); } catch (_) { /* body rỗng */ }
+  return { ok: res.ok, status: res.status, data };
+}
+
+/* ---------- Cổng mở/đóng sự kiện theo lịch Ban Tổ chức ---------- */
+let gate = { state: 'closed', opens_at: null, closes_at: null };
+let gateTimer = null;
+
+async function refreshGate() {
   try {
-    db = window.supabase.createClient(CONFIG.SUPABASE_URL, CONFIG.SUPABASE_ANON_KEY);
+    const r = await api('/status');
+    if (!r.ok) return;
     demoMode = false;
-  } catch (e) {
-    console.error('Lỗi kết nối Supabase:', e);
+    gate = r.data || gate;
+    renderGate();
+  } catch (_) {
+    // API không gọi được -> chế độ Demo (dữ liệu chỉ lưu máy này)
+    if (!demoMode) {
+      demoMode = true;
+      $('#demoBanner').hidden = false;
+      $('#gateOverlay').hidden = true;
+    }
   }
 }
 
-/* ---------- Bộ câu hỏi từ database (ưu tiên) ---------- */
+function renderGate() {
+  const ov = $('#gateOverlay');
+  if (gate.state === 'open') {
+    ov.hidden = true;
+    clearInterval(gateTimer);
+    return;
+  }
+  const ended = gate.state === 'ended';
+  $('#gateIcon').textContent = ended ? '🏁' : '🔒';
+  $('#gateTitle').textContent = ended ? 'Sự kiện đã kết thúc' : 'Sự kiện chưa mở';
+  $('#gateMsg').textContent = ended
+    ? 'Cảm ơn bạn đã quan tâm đến Workshop UAV 2026. Hẹn gặp lại!'
+    : 'Minigame sẽ mở đúng giờ diễn ra Workshop. Bạn quay lại sau nhé!';
+
+  const t = $('#gateCountdown');
+  if (!ended && gate.opens_at) {
+    t.hidden = false;
+    tickGateCountdown();
+    clearInterval(gateTimer);
+    gateTimer = setInterval(tickGateCountdown, 1000);
+  } else {
+    t.hidden = true;
+    clearInterval(gateTimer);
+  }
+  ov.hidden = false;
+}
+
+function tickGateCountdown() {
+  const diff = new Date(gate.opens_at).getTime() - Date.now();
+  if (diff <= 0) {
+    $('#gateCountdown').textContent = 'Đang mở...';
+    refreshGate(); // tới giờ mở cổng -> tự gỡ overlay
+    return;
+  }
+  const pad = (n) => String(n).padStart(2, '0');
+  const d = Math.floor(diff / 86400000);
+  const h = Math.floor(diff / 3600000) % 24;
+  const m = Math.floor(diff / 60000) % 60;
+  const s = Math.floor(diff / 1000) % 60;
+  $('#gateCountdown').textContent =
+    (d > 0 ? d + ' ngày ' : '') + [h, m, s].map(pad).join(':');
+}
+
+// Kiểm tra lại cổng mỗi 30s khi overlay đang hiện (chị Na mở cổng -> tự gỡ)
+setInterval(() => {
+  if (demoMode) return;
+  if (!$('#gateOverlay').hidden) refreshGate();
+}, 30000);
+
+/* ---------- Bộ câu hỏi từ máy chủ (ưu tiên) ---------- */
 // Ban Tổ chức nhập câu hỏi ở trang Quản trị -> lưu bảng quiz_questions.
-// Nếu bảng rỗng hoặc chưa nối DB thì dùng bộ câu mẫu trong js/questions.js.
+// Nếu danh sách rỗng hoặc không gọi được API thì dùng bộ câu trong js/questions.js.
 let DB_QUESTIONS = null;
 (async function preloadQuizQuestions() {
-  if (!db) return;
   try {
-    const { data, error } = await db.from('quiz_questions')
-      .select('q, a1, a2, a3, a4, c')
-      .order('created_at', { ascending: true });
-    if (!error && data && data.length) {
-      DB_QUESTIONS = data.map((row) => ({
+    const r = await api('/quiz-questions');
+    if (r.ok && Array.isArray(r.data) && r.data.length) {
+      DB_QUESTIONS = r.data.map((row) => ({
         q: row.q,
         a: [row.a1, row.a2, row.a3, row.a4].filter((a) => a != null && String(a).trim() !== ''),
         c: row.c,
@@ -196,18 +264,13 @@ $('#registerForm').addEventListener('submit', async (e) => {
   quiz.player = { name, school, phone };
   localStorage.setItem('uav_player', JSON.stringify(quiz.player));
 
-  // Ghi danh vào database — bộ đếm live cho Ban Tổ chức (như Kahoot)
-  // Trùng SĐT thì KHÔNG thêm lần nữa (bộ đếm không phình) nhưng vẫn cho vào thi,
-  // lớp chặn "mỗi người 1 kết quả" nằm ở bước LƯU KẾT QUẢ phía database.
+  // Ghi danh vào máy chủ — bộ đếm live cho Ban Tổ chức (như Kahoot)
+  // Trùng SĐT (409) thì KHÔNG thêm lần nữa (bộ đếm không phình) nhưng vẫn cho
+  // vào thi; lớp chặn "mỗi người 1 kết quả" nằm ở bước LƯU KẾT QUẢ (unique index).
   if (!demoMode) {
     try {
-      const { data: regs } = await db.from('registrations').select('phone');
-      const dup = (regs || []).some((r) => String(r.phone || '').replace(/[^0-9]/g, '').slice(-9) === phoneKey);
-      if (!dup) {
-        db.from('registrations').insert({ name, school, phone }).then(({ error }) => {
-          if (error) console.error('Ghi danh lỗi:', error);
-        });
-      }
+      const r = await api('/register', { method: 'POST', body: { name, school, phone: digits } });
+      if (!r.ok && r.status !== 409) console.error('Ghi danh lỗi:', r.data);
     } catch (_) { /* lỗi mạng: vẫn cho thi, database sẽ tự chặn trùng */ }
   } else {
     try {
@@ -560,6 +623,9 @@ async function finishQuiz() {
   } else if (saved === 'duplicate') {
     note.className = 'result-note';
     note.textContent = '⚠️ Số điện thoại này đã được dùng để thi rồi — mỗi người chỉ được thi 1 lần, kết quả lần này không ghi nhận.';
+  } else if (saved === 'gate') {
+    note.className = 'result-note';
+    note.textContent = '🔒 Cổng sự kiện vừa đóng — kết quả lần này không được ghi nhận. Liên hệ Ban Tổ chức nếu cần hỗ trợ.';
   } else {
     note.className = 'result-note';
     note.textContent = '⚠️ Không lưu được kết quả. Vui lòng kiểm tra kết nối mạng và thử lại.';
@@ -600,7 +666,7 @@ function celebrate(perfect) {
 }
 
 /* ----- Lưu kết quả ----- */
-function saveResult() {
+async function saveResult() {
   const row = {
     name: quiz.player.name,
     school: quiz.player.school,
@@ -629,26 +695,17 @@ function saveResult() {
     }
   }
 
-  return db.from('players').insert(row)
-    .then(({ error }) => {
-      if (!error) return 'ok';
-      // Chưa chạy PATCH-LOG.sql (schema cache thiếu cột violations/answer_log)
-      // -> gửi lại bản gọn để không mất kết quả thí sinh
-      if (error.code === 'PGRST204') {
-        const { violations, answer_log, ...base } = row;
-        return db.from('players').insert(base).then(({ error: e2 }) => {
-          if (!e2) return 'ok';
-          console.error(e2);
-          return e2.code === '42501' ? 'duplicate' : 'error';
-        });
-      }
-      console.error(error);
-      return error.code === '42501' ? 'duplicate' : 'error';
-    })
-    .catch((e) => {
-      console.error(e);
-      return e && e.code === '42501' ? 'duplicate' : 'error';
-    });
+  try {
+    const r = await api('/results', { method: 'POST', body: row });
+    if (r.ok) return 'ok';
+    if (r.status === 409) return 'duplicate'; // SĐT này đã thi rồi (unique index)
+    if (r.status === 403) return 'gate';      // cổng sự kiện vừa đóng
+    console.error('Lưu kết quả lỗi:', r.data);
+    return 'error';
+  } catch (e) {
+    console.error(e);
+    return 'error';
+  }
 }
 
 // Nút "Chơi lại" -> về màn đăng ký (giữ sẵn thông tin)
@@ -666,14 +723,14 @@ async function fetchScores() {
     try { return JSON.parse(localStorage.getItem('uav_demo_scores') || '[]'); }
     catch (_) { return []; }
   }
-  const { data, error } = await db.from('v_leaderboard')
-    .select('name, school, correct_count, total_questions, duration_seconds, score, created_at')
-    .order('correct_count', { ascending: false })
-    .order('duration_seconds', { ascending: true })
-    .order('created_at', { ascending: true })
-    .limit(300);
-  if (error) { console.error(error); return null; }
-  return data || [];
+  try {
+    const r = await api('/leaderboard?limit=300');
+    if (!r.ok) { console.error(r.data); return null; }
+    return r.data || [];
+  } catch (e) {
+    console.error(e);
+    return null;
+  }
 }
 
 async function loadLeaderboard() {
@@ -801,8 +858,8 @@ async function saveQuestion({ name, school, content }) {
     }
   }
   try {
-    const { error } = await db.from('questions').insert({ name, school, content });
-    if (error) { console.error(error); return false; }
+    const r = await api('/questions', { method: 'POST', body: { name, school, content } });
+    if (!r.ok) { console.error(r.data); return false; }
     return true;
   } catch (e) {
     console.error(e);
@@ -814,7 +871,4 @@ async function saveQuestion({ name, school, content }) {
 fillEventInfo();
 watchReveals();
 navigate();
-
-if (demoMode) {
-  $('#demoBanner').hidden = false;
-}
+refreshGate(); // cổng sự kiện: đóng -> overlay đếm ngược; mất mạng -> chế độ Demo

@@ -51,8 +51,7 @@
   </header>
 
   <div class="demo-banner" id="demoBanner" hidden>
-    ⚠️ Chưa kết nối database — đang ở <b>chế độ Demo</b> (dữ liệu chỉ lưu trên máy này).
-    Làm theo <b>HUONG-DAN-DEPLOY.md</b> để kích hoạt lưu SQL thật.
+    ⚠️ Không kết nối được máy chủ — đang ở <b>chế độ Demo</b> (dữ liệu chỉ lưu trên máy này).
   </div>
 
   <main>
@@ -392,10 +391,19 @@
   <!-- Toast thông báo -->
   <div class="toast" id="toast" hidden></div>
 
+  <!-- Cổng sự kiện: hiện khi Ban Tổ chức chưa mở hoặc đã kết thúc (theo lịch) -->
+  <div class="gate-overlay" id="gateOverlay" hidden>
+    <div class="gate-card">
+      <div class="gate-icon-c" id="gateIcon">🔒</div>
+      <h2 id="gateTitle">Sự kiện chưa mở</h2>
+      <p id="gateMsg">Minigame sẽ mở đúng giờ diễn ra Workshop.</p>
+      <div class="gate-countdown" id="gateCountdown" hidden>—:—:—</div>
+    </div>
+  </div>
+
   <!-- Cảnh báo rời màn hình khi đang thi -->
   <div id="awayWarn" hidden>⚠️ Bạn vừa rời khỏi màn hình thi — lần thứ <b id="awayWarnCount">1</b>. Ban Tổ chức có ghi nhận!</div>
 
-  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/dist/umd/supabase.min.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/canvas-confetti@1.9.3/dist/confetti.browser.min.js"></script>
   <script src="js/config.js"></script>
   <script src="js/questions.js"></script>

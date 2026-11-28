@@ -1,18 +1,16 @@
 /* ============================================================
    CẤU HÌNH WEBSITE MINIGAME - WORKSHOP UAV 2026
    ============================================================
-   Sau khi tạo project Supabase (xem HUONG-DAN-DEPLOY.md):
-   1. Vào Dashboard -> Project Settings -> API
-   2. Copy "Project URL"  -> dán vào SUPABASE_URL
-   3. Copy "anon public"  -> dán vào SUPABASE_ANON_KEY
-   Nếu để trống -> web chạy chế độ DEMO (lưu trên máy, không
-   có bảng vàng chung) - dùng để xem thử giao diện.
+   Dữ liệu lưu ở PostgreSQL trên máy chủ (database uav_minigame),
+   web gọi API cùng domain: /api/* -> service minigame-api.
+   API_BASE để trống = gọi cùng origin (không đổi trừ khi tách domain).
+   Không gọi được API (mất mạng / mở file trực tiếp) -> web tự chạy
+   chế độ DEMO lưu trên máy này, chỉ để xem thử giao diện.
    ============================================================ */
 
 const CONFIG = {
-  // ----- Kết nối database (Supabase) -----
-  SUPABASE_URL: 'https://wpauendpbhxdbyuiniro.supabase.co',
-  SUPABASE_ANON_KEY: 'sb_publishable_n6uFLfADy6Uyt7eAIi5qIg_8kFAN7wm',
+  // ----- Kết nối API -----
+  API_BASE: '',
 
   // ----- Thông tin chương trình -----
   EVENT: {
@@ -39,6 +37,7 @@ const CONFIG = {
   REFRESH_LEADERBOARD_SEC: 20,  // tự động cập nhật bảng vàng (giây)
 
   // ----- Trang Quản trị (admin.html) -----
-  // Mật khẩu để Ban Tổ chức xem dữ liệu + xuất Excel. NÊN ĐỔI trước sự kiện!
+  // Chỉ dùng khi KHÔNG kết nối được máy chủ (chế độ Demo). Khi nối được
+  // máy chủ, đăng nhập bằng tài khoản Ban Tổ chức trong database.
   ADMIN_PASSWORD: 'uav2026',
 };

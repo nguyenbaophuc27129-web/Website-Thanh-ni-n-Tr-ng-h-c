@@ -66,24 +66,34 @@ Nếu tắt "Bảo vệ" ở bản ghi DNS, trình duyệt sẽ gặp chứng ch
 
 ## Minigame Workshop UAV — subdomain `uav.`
 
-Web tĩnh cho sự kiện 30/11/2026, nằm trong thư mục `minigame-uav/` của repo (dữ liệu lưu ở Supabase, không dùng database máy chủ). Caddy phục vụ thẳng thư mục này tại `https://uav.<DOMAIN>`, không qua Next.js.
+Web tĩnh + API riêng cho sự kiện 30/11/2026, nằm trong thư mục `minigame-uav/` của repo. Caddy phục vụ tệp tĩnh thẳng từ thư mục này (không qua Next.js) và chuyển `/api/*` sang service `minigame-api` (Node 22 + `pg`) — dữ liệu lưu ở **database riêng `uav_minigame`** trên PostgreSQL máy chủ (role riêng `uav_app`), **không dùng Supabase**.
 
-Đã cấu hình sẵn trong repo: site block `https://uav.<DOMAIN>` trong `deploy/Caddyfile` + mount `./minigame-uav:/srv/minigame:ro` vào service `proxy` trong `docker-compose.yml`.
+Đã cấu hình sẵn trong repo:
+- Site block `https://uav.<DOMAIN>` trong `deploy/Caddyfile` — gồm `handle /api/* → minigame-api:8787` + mount `./minigame-uav:/srv/minigame:ro` vào service `proxy` trong `docker-compose.yml`.
+- Service `minigame-api` trong `docker-compose.yml` (build `./minigame-uav/api`, biến môi trường từ `secrets/minigame.env`: `DATABASE_URL`, `TOKEN_SECRET` — file nằm trên máy chủ, không commit).
 
-Còn lại phải làm, theo thứ tự:
+Các bước lần đầu đã làm xong: DNS OneShield (bản ghi A `uav` + bật "Bảo vệ"), tạo role/database (`minigame-uav/api/setup-db.sql`), schema (`minigame-uav/api/schema.sql`), secret. Tài khoản quản trị của Ban Tổ chức seed sẵn trong schema (`admin_users`).
 
-1. **DNS OneShield** (bên quản lý miền): tạo bản ghi A `uav` trỏ `103.216.116.242`, bật "Bảo vệ" như bản ghi `@`/`www` — OneShield cấp chứng chỉ và lọc trước khi vào máy chủ. Không có bản ghi này thì subdomain chưa truy cập được từ ngoài.
-2. **Trên máy chủ** — chỉ thay đổi Caddy và mount, không cần build lại web:
-   ```bash
-   deploy/deploy.sh --pull        # cách đầy đủ (build lại web, tạo lại mọi container)
-   # hoặc nhanh hơn:
-   git pull --ff-only && docker compose up -d proxy   # chỉ tạo lại proxy
-   ```
-3. Kiểm tra: mở `https://uav.thanhnientruonghoc.io.vn` (trang minigame) và `.../admin.html` (quản trị, đăng nhập bằng tài khoản Supabase của Ban Tổ chức).
+### Cập nhật web/API minigame
 
-**Nếu không bật được "Bảo vệ" cho bản ghi con** (chỉ trỏ thẳng IP): sửa `tls internal` trong block `https://uav.…` thành `tls <email>` để Caddy tự xin chứng chỉ Let's Encrypt (cổng 80/443 đang mở thẳng ra ngoài), rồi `docker compose up -d proxy`.
+```bash
+git pull --ff-only
+docker compose up -d --build minigame-api   # sửa API thì build lại
+docker compose restart proxy                # sửa web tĩnh/Caddyfile thì restart proxy
+```
 
-Sửa giao diện/nội dung minigame: sửa tệp trong `minigame-uav/`, commit, rồi lệnh ở bước 2 — web chính không bị ảnh hưởng.
+- Sửa giao diện/nội dung minigame: chỉ cần `git pull` + `docker compose restart proxy` — web chính không bị ảnh hưởng.
+- Đổi bộ câu hỏi: làm trong trang quản trị `admin.html`, không cần deploy.
+
+### Vận hành sự kiện
+
+- **Cổng mở/đóng theo lịch:** mặc định đóng, mở 07:00 → 23:59 ngày 30/11/2026. Ban Tổ chức tự sửa trong `admin.html` (khối "Cổng sự kiện") — không cần deploy.
+- **Tài khoản quản trị:** email + mật khẩu chị Na (đặt trong schema seed; đổi bằng cách sửa `admin_users` trong database).
+- **Dọn dữ liệu test:** nút "Xoá dữ liệu người chơi & đăng ký" trong `admin.html` hoặc chạy `delete from players; delete from registrations;` trong database `uav_minigame`.
+
+### Xoá sạch sau sự kiện
+
+Minigame là phần tạm thời: theo `minigame-uav/XOA-SACH.md` — xoá service + block Caddy + database `uav_minigame` + role `uav_app` + thư mục, web chính không bị ảnh hưởng.
 
 ## Google (Search Console)
 

@@ -243,3 +243,43 @@
 
 /* Số lần vi phạm rời màn hình */
 .t-viol { color: #ef4444; font-weight: 700; }
+
+/* ---------- Cổng sự kiện (lịch mở/đóng + dọn dữ liệu) ---------- */
+.gate-badge {
+  display: inline-block; font-size: .85rem; font-weight: 800;
+  padding: 5px 14px; border-radius: 999px; vertical-align: middle;
+}
+.gate-badge.closed { background: rgba(251, 191, 36, .14); color: #fbbf24; border: 1px solid rgba(251, 191, 36, .45); }
+.gate-badge.open { background: rgba(52, 211, 153, .14); color: #34d399; border: 1px solid rgba(52, 211, 153, .45); }
+.gate-badge.ended { background: rgba(148, 163, 184, .14); color: #94a3b8; border: 1px solid rgba(148, 163, 184, .4); }
+
+.schedule-form {
+  display: grid; grid-template-columns: 1fr 1fr; gap: 14px;
+  max-width: 620px;
+}
+.schedule-form input[type="datetime-local"] {
+  width: 100%;
+  background: rgba(255, 255, 255, .05);
+  border: 1px solid var(--line); border-radius: 10px;
+  color: var(--text); padding: 10px 12px;
+  font: inherit; color-scheme: dark;
+}
+.schedule-form input:focus { outline: none; border-color: var(--cyan); }
+
+.danger-zone {
+  margin-top: 20px; padding: 14px 16px;
+  border: 1px dashed rgba(239, 68, 68, .45); border-radius: 12px;
+  background: rgba(239, 68, 68, .06);
+}
+.danger-zone > b { color: #fca5a5; font-size: .9rem; }
+
+.btn-danger {
+  background: linear-gradient(135deg, #ef4444, #b91c1c);
+  color: #fff; border: none;
+  box-shadow: 0 8px 20px rgba(220, 38, 38, .35);
+}
+.btn-danger:hover { filter: brightness(1.1); transform: translateY(-1px); }
+
+@media (max-width: 640px) {
+  .schedule-form { grid-template-columns: 1fr; }
+}
