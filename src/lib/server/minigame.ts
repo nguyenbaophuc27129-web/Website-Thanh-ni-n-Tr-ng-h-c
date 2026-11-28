@@ -27,12 +27,15 @@ const CODE_RE = /^[a-z0-9][a-z0-9-]{1,48}$/;
 const LATENCY_GRACE_MS = 3000;
 /** Cửa sổ đếm giới hạn tần suất */
 const RATE_WINDOW_MS = 10 * 60_000;
-/** Bắt đầu / tiếp tục lượt: theo IP thật (cả hội trường chung Wi-Fi), theo SĐT, trần chung theo game */
-const START_PER_IP = 600;
+/**
+ * Bắt đầu / tiếp tục lượt: theo IP thật, theo SĐT, trần chung theo game.
+ * Mức theo IP phải đủ cho cả hội trường (~500 người) dùng chung 1 IP Wi-Fi, kể cả tải lại trang.
+ */
+const START_PER_IP = 3000;
 const START_PER_PHONE = 10;
 const START_PER_GAME = 5000;
-/** Gửi hỏi đáp: theo IP, trần chung theo game */
-const QNA_PER_IP = 30;
+/** Gửi hỏi đáp: theo IP (cả hội trường chung 1 IP), trần chung theo game */
+const QNA_PER_IP = 500;
 const QNA_PER_GAME = 1000;
 /** Bảng vàng công khai giữ trong bộ nhớ (300 máy cùng poll) */
 const BOARD_CACHE_TTL_MS = 10_000;

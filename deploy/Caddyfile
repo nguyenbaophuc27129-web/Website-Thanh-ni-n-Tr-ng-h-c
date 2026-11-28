@@ -100,9 +100,11 @@ https://www.{$DOMAIN:localhost} {
 
 # Minigame Workshop UAV — giao diện tĩnh trong thư mục minigame-uav/ của repo (Caddy phục vụ thẳng);
 # dữ liệu đi qua API công khai /api/minigame/* của web TNTH (module minigame, chấm điểm ở máy chủ).
-# DNS: bản ghi A "uav" trỏ IP máy chủ, bật "Bảo vệ" OneShield như bản ghi @/www (xem DEPLOY.md).
+# DNS: bản ghi A "uav" trỏ thẳng IP máy chủ, TẮT "Bảo vệ" OneShield (từ 29/11/2026 — OneShield trả 503
+# khi cả hội trường ~500 người dùng chung 1 IP Wi-Fi). Vì vậy Caddy tự xin chứng chỉ Let's Encrypt.
+# Bật lại "Bảo vệ" thì đổi dòng tls dưới đây về `tls internal` rồi tạo lại proxy (xem DEPLOY.md).
 https://uav.{$DOMAIN:localhost} {
-	tls internal
+	tls lienhe@thanhnientruonghoc.io.vn
 
 	encode zstd gzip
 

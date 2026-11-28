@@ -71,7 +71,7 @@ Module **minigame** dùng chung cho mọi sự kiện: dữ liệu ở database 
 - Giao diện: web tĩnh trong `minigame-uav/`, Caddy phục vụ thẳng tại `https://uav.<DOMAIN>` (mount `./minigame-uav:/srv/minigame:ro`).
 - Dữ liệu: `uav.` chỉ mở `/api/minigame/*` (API công khai) về web Next.js; `/api/minigame/quan-tri*` bị chặn ở subdomain.
 - Quản trị: `https://<DOMAIN>/quan-tri/minigame` — tài khoản TNTH có quyền `minigame.manage` (Quản trị TW có sẵn). Tạo game có `code` trùng `GAME_CODE` trong `minigame-uav/js/config.js`, nhập câu hỏi, chuyển trạng thái **OPEN** khi bắt đầu, **CLOSED** khi kết thúc; xuất Excel kết quả (có SĐT) tại đây.
-- DNS OneShield: bản ghi A `uav` → `103.216.116.242`, bật "Bảo vệ" như `@`/`www`. Không bật được thì đổi `tls internal` trong block `https://uav.…` thành `tls <email>` (Let's Encrypt).
+- DNS: bản ghi A `uav` → `103.216.116.242`, **tắt "Bảo vệ"** OneShield (từ 29/11/2026 — OneShield trả 503 khi cả hội trường dùng chung 1 IP Wi-Fi); Caddy tự xin chứng chỉ Let's Encrypt (`tls lienhe@…` trong block `https://uav.…`). Bật lại "Bảo vệ" thì đổi về `tls internal` rồi `docker compose up -d --force-recreate proxy`.
 
 Dọn dữ liệu sau sự kiện (SĐT người chơi): xuất Excel lưu hồ sơ trao giải trước, rồi xoá game — mọi câu hỏi, lượt chơi, hỏi đáp bị xoá theo (khoá ngoại `on delete cascade`):
 
