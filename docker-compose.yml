@@ -68,25 +68,6 @@ services:
       retries: 6
     networks: [internal]
 
-  # API minigame Workshop UAV — HTTP nội bộ cổng 8787, chỉ Caddy gọi qua
-  # (uav.<DOMAIN>/api/*). Dữ liệu nằm ở database riêng uav_minigame của db.
-  # Dự kiện tạm thời: xoá sạch sau 30/11 theo minigame-uav/XOA-SACH.md.
-  minigame-api:
-    build: ./minigame-uav/api
-    restart: unless-stopped
-    env_file:
-      - secrets/minigame.env
-    read_only: true
-    tmpfs:
-      - /tmp
-    cap_drop: [ALL]
-    security_opt: ["no-new-privileges:true"]
-    mem_limit: 256m
-    depends_on:
-      db:
-        condition: service_healthy
-    networks: [internal]
-
 networks:
   internal:
 

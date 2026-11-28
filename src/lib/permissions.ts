@@ -98,6 +98,11 @@ export const PERM_CATALOG: PermCatalogGroup[] = [
     codes: ["quiz.manage", "quiz.result"],
   },
   {
+    module: "Minigame sự kiện",
+    hint: "Tạo minigame, soạn câu hỏi, xem bảng xếp hạng / SĐT người chơi và xuất Excel",
+    codes: ["minigame.manage"],
+  },
+  {
     module: "Hệ thống",
     hint: "Cây đơn vị tổ chức, tài khoản, phân quyền, cấu hình",
     codes: ["system.orgtree.view", "system.account.manage", "system.settings"],

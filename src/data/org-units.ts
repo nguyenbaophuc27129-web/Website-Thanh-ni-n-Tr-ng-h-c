@@ -198,4 +198,5 @@ export const permissionsList = [
   { id: 29, code: "forum.interact", name: "Đăng bài, bình luận, tương tác Diễn đàn", module: "Cộng đồng" },
   { id: 30, code: "project.manage", name: 'Quản lý chuyên mục dự án tình nguyện vì cộng đồng', module: "Cộng đồng" },
   { id: 31, code: "contribution.review", name: "Duyệt đóng góp của Đoàn viên", module: "Cộng đồng" },
+  { id: 32, code: "minigame.manage", name: "Quản lý minigame sự kiện (câu hỏi, kết quả, hỏi đáp)", module: "Minigame" },
 ];

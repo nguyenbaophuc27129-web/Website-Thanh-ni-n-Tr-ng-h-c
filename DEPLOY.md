@@ -64,36 +64,22 @@ Người dùng ──HTTPS──► OneShield ──HTTPS, cổng 443──► p
 
 Nếu tắt "Bảo vệ" ở bản ghi DNS, trình duyệt sẽ gặp chứng chỉ tự ký và báo không an toàn. Khi đó sửa `tls internal` trong `deploy/Caddyfile` thành `tls <email>` để Caddy tự xin Let's Encrypt.
 
-## Minigame Workshop UAV — subdomain `uav.`
+## Minigame sự kiện — subdomain `uav.` (Workshop UAV 30/11/2026)
 
-Web tĩnh + API riêng cho sự kiện 30/11/2026, nằm trong thư mục `minigame-uav/` của repo. Caddy phục vụ tệp tĩnh thẳng từ thư mục này (không qua Next.js) và chuyển `/api/*` sang service `minigame-api` (Node 22 + `pg`) — dữ liệu lưu ở **database riêng `uav_minigame`** trên PostgreSQL máy chủ (role riêng `uav_app`), **không dùng Supabase**.
+Module **minigame** dùng chung cho mọi sự kiện: dữ liệu ở database TNTH (bảng `minigame_*`, migration `0043_minigame.sql`, tách riêng khỏi thi trực tuyến `quiz_*`), máy chủ phát từng câu, chấm điểm và tính giờ — trình duyệt không có đáp án.
 
-Đã cấu hình sẵn trong repo:
-- Site block `https://uav.<DOMAIN>` trong `deploy/Caddyfile` — gồm `handle /api/* → minigame-api:8787` + mount `./minigame-uav:/srv/minigame:ro` vào service `proxy` trong `docker-compose.yml`.
-- Service `minigame-api` trong `docker-compose.yml` (build `./minigame-uav/api`, biến môi trường từ `secrets/minigame.env`: `DATABASE_URL`, `TOKEN_SECRET` — file nằm trên máy chủ, không commit).
+- Giao diện: web tĩnh trong `minigame-uav/`, Caddy phục vụ thẳng tại `https://uav.<DOMAIN>` (mount `./minigame-uav:/srv/minigame:ro`).
+- Dữ liệu: `uav.` chỉ mở `/api/minigame/*` (API công khai) về web Next.js; `/api/minigame/quan-tri*` bị chặn ở subdomain.
+- Quản trị: `https://<DOMAIN>/quan-tri/minigame` — tài khoản TNTH có quyền `minigame.manage` (Quản trị TW có sẵn). Tạo game có `code` trùng `GAME_CODE` trong `minigame-uav/js/config.js`, nhập câu hỏi, chuyển trạng thái **OPEN** khi bắt đầu, **CLOSED** khi kết thúc; xuất Excel kết quả (có SĐT) tại đây.
+- DNS OneShield: bản ghi A `uav` → `103.216.116.242`, bật "Bảo vệ" như `@`/`www`. Không bật được thì đổi `tls internal` trong block `https://uav.…` thành `tls <email>` (Let's Encrypt).
 
-Các bước lần đầu đã làm xong: DNS OneShield (bản ghi A `uav` + bật "Bảo vệ"), tạo role/database (`minigame-uav/api/setup-db.sql`), schema (`minigame-uav/api/schema.sql`), secret. Tài khoản quản trị của Ban Tổ chức seed sẵn trong schema (`admin_users`).
-
-### Cập nhật web/API minigame
+Dọn dữ liệu sau sự kiện (SĐT người chơi): xuất Excel lưu hồ sơ trao giải trước, rồi xoá game — mọi câu hỏi, lượt chơi, hỏi đáp bị xoá theo (khoá ngoại `on delete cascade`):
 
 ```bash
-git pull --ff-only
-docker compose up -d --build minigame-api   # sửa API thì build lại
-docker compose restart proxy                # sửa web tĩnh/Caddyfile thì restart proxy
+docker compose exec -T db psql -U postgres -d tnth_dev -c "SET ROLE coder_dev; DELETE FROM minigame_games WHERE code = 'uav-2026';"
 ```
 
-- Sửa giao diện/nội dung minigame: chỉ cần `git pull` + `docker compose restart proxy` — web chính không bị ảnh hưởng.
-- Đổi bộ câu hỏi: làm trong trang quản trị `admin.html`, không cần deploy.
-
-### Vận hành sự kiện
-
-- **Cổng mở/đóng theo lịch:** mặc định đóng, mở 07:00 → 23:59 ngày 30/11/2026. Ban Tổ chức tự sửa trong `admin.html` (khối "Cổng sự kiện") — không cần deploy.
-- **Tài khoản quản trị:** email + mật khẩu chị Na (đặt trong schema seed; đổi bằng cách sửa `admin_users` trong database).
-- **Dọn dữ liệu test:** nút "Xoá dữ liệu người chơi & đăng ký" trong `admin.html` hoặc chạy `delete from players; delete from registrations;` trong database `uav_minigame`.
-
-### Xoá sạch sau sự kiện
-
-Minigame là phần tạm thời: theo `minigame-uav/XOA-SACH.md` — xoá service + block Caddy + database `uav_minigame` + role `uav_app` + thư mục, web chính không bị ảnh hưởng.
+Triển khai: sửa giao diện chỉ cần `git pull --ff-only` (tệp tĩnh có hiệu lực ngay, cache CSS/JS 1 giờ); đổi API/Caddy thì `deploy/deploy.sh --pull` (sau khi áp migration). Minigame sự kiện khác: tạo game mới ở trang quản trị + thư mục giao diện + site block subdomain tương tự.
 
 ## Google (Search Console)
 

@@ -1,16 +1,15 @@
 /* ============================================================
    CẤU HÌNH WEBSITE MINIGAME - WORKSHOP UAV 2026
-   ============================================================
-   Dữ liệu lưu ở PostgreSQL trên máy chủ (database uav_minigame),
-   web gọi API cùng domain: /api/* -> service minigame-api.
-   API_BASE để trống = gọi cùng origin (không đổi trừ khi tách domain).
-   Không gọi được API (mất mạng / mở file trực tiếp) -> web tự chạy
-   chế độ DEMO lưu trên máy này, chỉ để xem thử giao diện.
+   Câu hỏi, luật chơi (giây/câu, điểm) và việc chấm điểm do máy chủ
+   TNTH quản lý — trang này chỉ gọi API cùng tên miền.
    ============================================================ */
 
 const CONFIG = {
-  // ----- Kết nối API -----
-  API_BASE: '',
+  GAME_CODE: 'uav-2026',        // mã minigame trên máy chủ
+  API_BASE: '/api/minigame',    // API cùng tên miền
+  REFRESH_LEADERBOARD_SEC: 20,  // tự động cập nhật bảng vàng (giây)
+  GATE_RECHECK_SEC: 30,         // kiểm tra lại cổng mở/đóng khi đang hiện màn chờ (giây)
+  TIMEZONE: 'Asia/Ho_Chi_Minh', // giờ hiển thị lịch mở cổng
 
   // ----- Thông tin chương trình -----
   EVENT: {
@@ -23,21 +22,4 @@ const CONFIG = {
     ORGANIZER: 'Trung tâm Hỗ trợ và Phát triển Sinh viên Việt Nam',
     SUPPORT: 'Ban Tổ chức: Nguyễn Ngọc Anh - 0914.971.970',
   },
-
-  // ----- Luật chơi minigame -----
-  QUIZ: {
-    TIME_PER_QUESTION: 20,      // số giây cho mỗi câu hỏi
-    SHUFFLE_QUESTIONS: true,    // xáo trộn thứ tự câu hỏi
-    SHUFFLE_ANSWERS: true,      // xáo trộn thứ tự đáp án
-    POINTS_PER_CORRECT: 100,    // điểm mỗi câu đúng
-    SPEED_BONUS_MAX: 50,        // thưởng tốc độ tối đa mỗi câu đúng (theo giây còn lại)
-  },
-
-  LEADERBOARD_TOP: 20,          // số hạng cao nhất hiển thị trên bảng vàng
-  REFRESH_LEADERBOARD_SEC: 20,  // tự động cập nhật bảng vàng (giây)
-
-  // ----- Trang Quản trị (admin.html) -----
-  // Chỉ dùng khi KHÔNG kết nối được máy chủ (chế độ Demo). Khi nối được
-  // máy chủ, đăng nhập bằng tài khoản Ban Tổ chức trong database.
-  ADMIN_PASSWORD: 'uav2026',
 };

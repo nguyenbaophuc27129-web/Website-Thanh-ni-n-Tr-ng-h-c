@@ -39,15 +39,21 @@
 		file_server
 	}
 
-	# IP thật của người dùng cho web (giới hạn tần suất, nhật ký) qua header X-Client-Ip — web chỉ tin
-	# header này (src/lib/server/client-ip.ts). X-Forwarded-For không dùng được: Caddy ghi đè nó bằng IP
-	# kết nối trực tiếp, mà qua OneShield đó là IP của OneShield chứ không phải của người dùng.
-	#  - Kết nối đến từ máy chủ OneShield (liệt kê dưới đây): OneShield đã ghi IP người dùng vào X-Real-Ip.
-	#  - Mọi kết nối khác (vào thẳng IP máy chủ, máy dò quét…): dùng địa chỉ kết nối thật; X-Real-Ip do
-	#    khách tự đặt bị bỏ qua, nên không giả được IP để né giới hạn.
-	# Danh sách lấy từ log truy cập (remote_ip của host thanhnientruonghoc.io.vn). Nếu OneShield thêm máy chủ
-	# mới, người dùng qua máy đó tạm bị gộp theo IP của máy OneShield (giới hạn chặt hơn, không mở rộng hơn)
-	# cho tới khi thêm địa chỉ vào đây rồi `docker compose restart proxy`.
+	import web_proxy
+	import access_log
+}
+
+# Chuyển yêu cầu về web Next.js, kèm IP thật của người dùng qua header X-Client-Ip — web chỉ tin
+# header này (src/lib/server/client-ip.ts). X-Forwarded-For không dùng được: Caddy ghi đè nó bằng IP
+# kết nối trực tiếp, mà qua OneShield đó là IP của OneShield chứ không phải của người dùng.
+#  - Kết nối đến từ máy chủ OneShield (liệt kê dưới đây): OneShield đã ghi IP người dùng vào X-Real-Ip.
+#  - Mọi kết nối khác (vào thẳng IP máy chủ, máy dò quét…): dùng địa chỉ kết nối thật; X-Real-Ip do
+#    khách tự đặt bị bỏ qua, nên không giả được IP để né giới hạn.
+# Danh sách lấy từ log truy cập (remote_ip của host thanhnientruonghoc.io.vn). Nếu OneShield thêm máy chủ
+# mới, người dùng qua máy đó tạm bị gộp theo IP của máy OneShield (giới hạn chặt hơn, không mở rộng hơn)
+# cho tới khi thêm địa chỉ vào đây rồi `docker compose restart proxy`.
+# Dùng chung cho tên miền chính và các subdomain minigame.
+(web_proxy) {
 	@oneshield remote_ip 103.216.118.10 103.56.163.10 103.166.183.10
 	handle @oneshield {
 		reverse_proxy web:3000 {
@@ -59,7 +65,9 @@
 			header_up X-Client-Ip {remote_host}
 		}
 	}
+}
 
+(access_log) {
 	log {
 		output stdout
 		format console
@@ -90,35 +98,47 @@ https://www.{$DOMAIN:localhost} {
 	redir https://{$DOMAIN:localhost}{uri} permanent
 }
 
-# Minigame Workshop UAV — web tĩnh trong thư mục minigame-uav/ của repo,
-# Caddy phục vụ thẳng, KHÔNG qua Next.js. DNS: bản ghi A "uav" trỏ IP máy chủ,
-# bật "Bảo vệ" OneShield như bản ghi @/www (xem DEPLOY.md mục Minigame UAV).
+# Minigame Workshop UAV — giao diện tĩnh trong thư mục minigame-uav/ của repo (Caddy phục vụ thẳng);
+# dữ liệu đi qua API công khai /api/minigame/* của web TNTH (module minigame, chấm điểm ở máy chủ).
+# DNS: bản ghi A "uav" trỏ IP máy chủ, bật "Bảo vệ" OneShield như bản ghi @/www (xem DEPLOY.md).
 https://uav.{$DOMAIN:localhost} {
 	tls internal
-	root * /srv/minigame
 
 	encode zstd gzip
 
 	header {
 		X-Content-Type-Options nosniff
+		X-Frame-Options DENY
 		Referrer-Policy strict-origin-when-cross-origin
+		Content-Security-Policy "default-src 'self'; script-src 'self'; worker-src blob:; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'"
 		-Server
 	}
 
-	# Tệp tĩnh: cache vừa phải để sửa trong sự kiện có hiệu lực nhanh
-	header /css/* Cache-Control "public, max-age=3600"
-	header /js/* Cache-Control "public, max-age=3600"
-	header /assets/* Cache-Control "public, max-age=86400"
-
-	# API minigame (đăng ký, thi, bảng vàng, quản trị, cổng mở/đóng)
-	# — reverse sang service minigame-api, không cache
-	handle /api/* {
-		request_body {
-			max_size 1MB
-		}
-		header Cache-Control "no-store"
-		reverse_proxy minigame-api:8787
+	# API quản trị chỉ dùng từ tên miền chính (cần đăng nhập TNTH) — không mở qua subdomain
+	@minigame_admin path /api/minigame/quan-tri /api/minigame/quan-tri/*
+	handle @minigame_admin {
+		respond 404
 	}
 
-	file_server
+	# API công khai của minigame → web Next.js; thân request nhỏ (chỉ JSON)
+	handle /api/minigame/* {
+		request_body {
+			max_size 64KB
+		}
+		import web_proxy
+	}
+
+	# Trang quản trị cũ (Supabase) đã chuyển vào khu quản trị TNTH
+	redir /admin.html https://{$DOMAIN:localhost}/quan-tri/minigame
+
+	# Mọi đường dẫn còn lại: tệp tĩnh. Cache vừa phải để sửa trong sự kiện có hiệu lực nhanh
+	handle {
+		root * /srv/minigame
+		header /css/* Cache-Control "public, max-age=3600"
+		header /js/* Cache-Control "public, max-age=3600"
+		header /assets/* Cache-Control "public, max-age=86400"
+		file_server
+	}
+
+	import access_log
 }

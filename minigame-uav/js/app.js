@@ -1,118 +1,20 @@
 /* ============================================================
    WORKSHOP UAV 2026 — LOGIC WEBSITE MINIGAME
+   Máy chủ TNTH phát từng câu, chấm điểm và xếp hạng (xem js/api.js).
    ============================================================ */
 
 'use strict';
-
-/* ---------- Kết nối API máy chủ (/api/* -> service minigame-api) ---------- */
-let demoMode = false; // true = API không gọi được -> lưu localStorage
-
-async function api(path, opts = {}) {
-  const res = await fetch(CONFIG.API_BASE + '/api' + path, {
-    method: opts.method || 'GET',
-    headers: opts.body ? { 'Content-Type': 'application/json' } : undefined,
-    body: opts.body ? JSON.stringify(opts.body) : undefined,
-  });
-  let data = null;
-  try { data = await res.json(); } catch (_) { /* body rỗng */ }
-  return { ok: res.ok, status: res.status, data };
-}
-
-/* ---------- Cổng mở/đóng sự kiện theo lịch Ban Tổ chức ---------- */
-let gate = { state: 'closed', opens_at: null, closes_at: null };
-let gateTimer = null;
-
-async function refreshGate() {
-  try {
-    const r = await api('/status');
-    if (!r.ok) return;
-    demoMode = false;
-    gate = r.data || gate;
-    renderGate();
-  } catch (_) {
-    // API không gọi được -> chế độ Demo (dữ liệu chỉ lưu máy này)
-    if (!demoMode) {
-      demoMode = true;
-      $('#demoBanner').hidden = false;
-      $('#gateOverlay').hidden = true;
-    }
-  }
-}
-
-function renderGate() {
-  const ov = $('#gateOverlay');
-  if (gate.state === 'open') {
-    ov.hidden = true;
-    clearInterval(gateTimer);
-    return;
-  }
-  const ended = gate.state === 'ended';
-  $('#gateIcon').textContent = ended ? '🏁' : '🔒';
-  $('#gateTitle').textContent = ended ? 'Sự kiện đã kết thúc' : 'Sự kiện chưa mở';
-  $('#gateMsg').textContent = ended
-    ? 'Cảm ơn bạn đã quan tâm đến Workshop UAV 2026. Hẹn gặp lại!'
-    : 'Minigame sẽ mở đúng giờ diễn ra Workshop. Bạn quay lại sau nhé!';
-
-  const t = $('#gateCountdown');
-  if (!ended && gate.opens_at) {
-    t.hidden = false;
-    tickGateCountdown();
-    clearInterval(gateTimer);
-    gateTimer = setInterval(tickGateCountdown, 1000);
-  } else {
-    t.hidden = true;
-    clearInterval(gateTimer);
-  }
-  ov.hidden = false;
-}
-
-function tickGateCountdown() {
-  const diff = new Date(gate.opens_at).getTime() - Date.now();
-  if (diff <= 0) {
-    $('#gateCountdown').textContent = 'Đang mở...';
-    refreshGate(); // tới giờ mở cổng -> tự gỡ overlay
-    return;
-  }
-  const pad = (n) => String(n).padStart(2, '0');
-  const d = Math.floor(diff / 86400000);
-  const h = Math.floor(diff / 3600000) % 24;
-  const m = Math.floor(diff / 60000) % 60;
-  const s = Math.floor(diff / 1000) % 60;
-  $('#gateCountdown').textContent =
-    (d > 0 ? d + ' ngày ' : '') + [h, m, s].map(pad).join(':');
-}
-
-// Kiểm tra lại cổng mỗi 30s khi overlay đang hiện (chị Na mở cổng -> tự gỡ)
-setInterval(() => {
-  if (demoMode) return;
-  if (!$('#gateOverlay').hidden) refreshGate();
-}, 30000);
-
-/* ---------- Bộ câu hỏi từ máy chủ (ưu tiên) ---------- */
-// Ban Tổ chức nhập câu hỏi ở trang Quản trị -> lưu bảng quiz_questions.
-// Nếu danh sách rỗng hoặc không gọi được API thì dùng bộ câu trong js/questions.js.
-let DB_QUESTIONS = null;
-(async function preloadQuizQuestions() {
-  try {
-    const r = await api('/quiz-questions');
-    if (r.ok && Array.isArray(r.data) && r.data.length) {
-      DB_QUESTIONS = r.data.map((row) => ({
-        q: row.q,
-        a: [row.a1, row.a2, row.a3, row.a4].filter((a) => a != null && String(a).trim() !== ''),
-        c: row.c,
-      }));
-    }
-  } catch (e) { console.error(e); }
-})();
 
 /* ---------- Tiện ích ---------- */
 const $ = (sel) => document.querySelector(sel);
 const $$ = (sel) => document.querySelectorAll(sel);
 
-function escapeHTML(str) {
-  return String(str).replace(/[&<>"']/g, (ch) => ({
-    '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;',
-  }[ch]));
+// Tạo phần tử với nội dung dạng văn bản (textContent — không bao giờ là HTML)
+function h(tag, className, text) {
+  const el = document.createElement(tag);
+  if (className) el.className = className;
+  if (text !== undefined) el.textContent = text;
+  return el;
 }
 
 function shuffle(arr) {
@@ -137,18 +39,154 @@ function showToast(message, type = '') {
   }, 3200);
 }
 
+function showError(el, msg) {
+  el.textContent = '⚠️ ' + msg;
+  el.hidden = false;
+}
+
+// Khoá nút + đổi chữ trong lúc chờ máy chủ (chống bấm đúp)
+async function busy(btn, label, task) {
+  const original = btn.textContent;
+  btn.disabled = true;
+  btn.textContent = label;
+  try {
+    return await task();
+  } finally {
+    btn.disabled = false;
+    btn.textContent = original;
+  }
+}
+
+// Thời gian dạng mm:ss từ mili giây
+function fmtDuration(ms) {
+  const total = Math.round(ms / 1000);
+  const m = Math.floor(total / 60);
+  const s = String(total % 60).padStart(2, '0');
+  return `${m}:${s}`;
+}
+
 /* ---------- Điền thông tin sự kiện vào trang ---------- */
 function fillEventInfo() {
   $$('[data-event]').forEach((el) => {
     const key = el.getAttribute('data-event');
     if (CONFIG.EVENT[key]) el.textContent = CONFIG.EVENT[key];
   });
-  $$('[data-quiz]').forEach((el) => {
-    const key = el.getAttribute('data-quiz');
-    if (CONFIG.QUIZ[key] !== undefined) el.textContent = CONFIG.QUIZ[key];
-  });
   $('#lbRefreshInfo').textContent = CONFIG.REFRESH_LEADERBOARD_SEC;
 }
+
+/* ---------- Thông tin game từ máy chủ (luật chơi + bảng vàng) ---------- */
+let game = null; // { title, status, secondsPerQuestion, pointsPerCorrect, speedBonusMax, questionCount }
+
+// Thông báo ở màn luật chơi; blocked = không cho bắt đầu
+function setGameNote(message, blocked) {
+  const note = $('#gameNote');
+  note.hidden = !message;
+  note.textContent = message ? '⛔ ' + message : '';
+  $('#btnStartQuiz').disabled = blocked;
+}
+
+async function refreshGame() {
+  gateFetchedAt = Date.now();
+  const data = await Api.getGame();
+  game = data.game; // status = trạng thái hiệu lực: UPCOMING | OPEN | CLOSED (máy chủ đã xét lịch)
+  $$('[data-game]').forEach((el) => {
+    el.textContent = game[el.getAttribute('data-game')];
+  });
+  const closed = game.status === 'CLOSED';
+  const upcoming = game.status === 'UPCOMING';
+  setGameNote(
+    closed ? 'Minigame đã kết thúc. Bạn vẫn có thể xem bảng vàng.' : upcoming ? 'Minigame chưa đến giờ mở.' : '',
+    closed || upcoming,
+  );
+  clockOffsetMs = Date.parse(data.serverNow) - Date.now() || 0;
+  renderGate();
+  return data;
+}
+
+/* ---------- Cổng mở/đóng theo lịch (dựa trên phản hồi getGame, không gọi thêm API) ---------- */
+const GATE_RETRY_MS = 3000; // đếm ngược về 0 mà máy chủ chưa mở: tối thiểu 3s mới hỏi lại
+let clockOffsetMs = 0;      // serverNow - Date.now(): đếm ngược theo đồng hồ máy chủ, không tin đồng hồ máy người chơi
+let gateTimer = null;       // nhịp 1s đếm ngược
+let gateFetchedAt = 0;      // lần gọi getGame gần nhất
+let gateDismissed = false;  // đã bấm "Xem bảng vàng" ở màn kết thúc
+
+// "HH:mm ngày dd/MM/yyyy" theo giờ Việt Nam
+function fmtOpenTime(iso) {
+  const parts = new Intl.DateTimeFormat('vi-VN', {
+    timeZone: CONFIG.TIMEZONE, hour: '2-digit', minute: '2-digit',
+    day: '2-digit', month: '2-digit', year: 'numeric', hourCycle: 'h23',
+  }).formatToParts(new Date(iso));
+  const get = (type) => (parts.find((p) => p.type === type) || {}).value || '';
+  return `${get('hour')}:${get('minute')} ngày ${get('day')}/${get('month')}/${get('year')}`;
+}
+
+function renderGate() {
+  const ov = $('#gateOverlay');
+  const status = game && game.status;
+  const onBoard = location.hash === '#leaderboard';
+  if (status !== 'CLOSED') gateDismissed = false;
+  else if (onBoard) gateDismissed = true; // đang xem bảng vàng thì không che
+  // Đang chơi dở (có lượt trong sessionStorage) thì không che màn chơi — cho chơi nốt
+  const playing = quizActive || !!loadSession();
+  const show = !playing && (status === 'UPCOMING' || (status === 'CLOSED' && !gateDismissed));
+
+  clearInterval(gateTimer);
+  gateTimer = null;
+  if (!show) {
+    ov.hidden = true;
+    return;
+  }
+
+  const ended = status === 'CLOSED';
+  $('#gateIcon').textContent = ended ? '🏁' : '🔒';
+  $('#gateTitle').textContent = ended ? 'Sự kiện đã kết thúc' : 'Sự kiện chưa mở';
+  $('#gateMsg').textContent = ended
+    ? `Cảm ơn bạn đã quan tâm đến ${CONFIG.EVENT.SHORT_NAME}. Bạn vẫn có thể xem bảng vàng.`
+    : (game.opensAt
+      ? `Minigame sẽ mở lúc ${fmtOpenTime(game.opensAt)}. Bạn quay lại sau nhé!`
+      : 'Minigame sẽ mở đúng giờ diễn ra chương trình. Bạn quay lại sau nhé!');
+  $('#gateBtn').hidden = !ended;
+
+  const countdown = $('#gateCountdown');
+  countdown.hidden = ended || !game.opensAt;
+  if (!countdown.hidden) {
+    tickGateCountdown();
+    gateTimer = setInterval(tickGateCountdown, 1000);
+  }
+  ov.hidden = false;
+}
+
+function tickGateCountdown() {
+  const diff = Date.parse(game.opensAt) - (Date.now() + clockOffsetMs);
+  const el = $('#gateCountdown');
+  if (diff <= 0) {
+    el.textContent = 'Đang mở...';
+    // Tới giờ mở -> hỏi lại để gỡ overlay (có giãn cách, tránh dội máy chủ nếu chưa mở)
+    if (Date.now() - gateFetchedAt >= GATE_RETRY_MS) refreshGame().catch(() => {});
+    return;
+  }
+  const pad = (n) => String(n).padStart(2, '0');
+  const d = Math.floor(diff / 86400000);
+  const hh = Math.floor(diff / 3600000) % 24;
+  const mm = Math.floor(diff / 60000) % 60;
+  const ss = Math.floor(diff / 1000) % 60;
+  el.textContent = (d > 0 ? d + ' ngày ' : '') + [hh, mm, ss].map(pad).join(':');
+}
+
+// Overlay đang hiện: kiểm tra lại định kỳ (Ban Tổ chức mở/đóng thủ công thì tự gỡ)
+setInterval(() => {
+  if (!$('#gateOverlay').hidden) refreshGame().catch(() => {});
+}, CONFIG.GATE_RECHECK_SEC * 1000);
+
+// Sự kiện đã kết thúc: đóng overlay, chuyển sang bảng vàng
+$('#gateBtn').addEventListener('click', () => {
+  gateDismissed = true;
+  $('#gateOverlay').hidden = true;
+  if (location.hash === '#leaderboard') navigate();
+  else location.hash = '#leaderboard';
+});
+
+const ensureGame = async () => game || (await refreshGame()).game;
 
 /* ---------- Điều hướng giữa các trang (hash router) ---------- */
 const VIEWS = ['home', 'minigame', 'leaderboard', 'ask'];
@@ -171,6 +209,7 @@ function navigate() {
   $('#navLinks').classList.remove('open');
   window.scrollTo(0, 0);
 
+  if (game) renderGate(); // cổng phụ thuộc trang đang xem (bảng vàng thì không che)
   if (view === 'leaderboard') loadLeaderboard();
 }
 
@@ -198,42 +237,37 @@ function watchReveals() {
 /* ============================================================
    MINIGAME
    ============================================================ */
-const KEY_NAMES = ['A', 'B', 'C', 'D'];
-
 const quiz = {
-  player: null,      // { name, school, phone }
-  list: [],          // câu hỏi đã xáo trộn
-  index: 0,
+  session: null,     // { playId, token, name } — cũng lưu sessionStorage để tải lại trang
+  total: 0,          // tổng số câu
+  secondsPerQuestion: 0,
+  question: null,    // câu hiện tại { id, index, stem, options, secondsLeft }
+  order: [],         // order[vị trí hiển thị] = chỉ số GỐC của đáp án
   score: 0,
   correct: 0,
-  duration: 0,       // tổng giây đã dùng
-  questionStart: 0,
   timerId: null,
   timeLeft: 0,
-  locked: false,
+  locked: false,     // đang gửi đáp án / đã chọn
   violations: 0,     // số lần rời khỏi màn hình khi đang thi
-  trail: [],         // nhật ký từng lần chọn đáp án (lưu cột answer_log)
 };
 
-function fmtDuration(sec) {
-  const m = Math.floor(sec / 60);
-  const s = sec % 60;
-  return m > 0 ? `${m}p ${s}s` : `${s}s`;
+/* ----- Lưu lượt chơi đang dở (sessionStorage, khoá theo mã game) ----- */
+const SESSION_KEY = 'minigame:' + CONFIG.GAME_CODE;
+
+function saveSession() {
+  try { sessionStorage.setItem(SESSION_KEY, JSON.stringify(quiz.session)); } catch (_) { /* bỏ qua */ }
+}
+
+function clearSession() {
+  try { sessionStorage.removeItem(SESSION_KEY); } catch (_) { /* bỏ qua */ }
+}
+
+function loadSession() {
+  try { return JSON.parse(sessionStorage.getItem(SESSION_KEY)); } catch (_) { return null; }
 }
 
 /* ----- Luật chơi -> Đăng ký ----- */
-$('#btnStartQuiz').addEventListener('click', () => {
-  showQuizScreen('quizRegister');
-  const saved = localStorage.getItem('uav_player');
-  if (saved) {
-    try {
-      const p = JSON.parse(saved);
-      $('#regName').value = p.name || '';
-      $('#regSchool').value = p.school || '';
-      $('#regPhone').value = p.phone || '';
-    } catch (_) { /* bỏ qua */ }
-  }
-});
+$('#btnStartQuiz').addEventListener('click', () => showQuizScreen('quizRegister'));
 
 $('#btnRegisterBack').addEventListener('click', () => showQuizScreen('quizIntro'));
 
@@ -244,7 +278,7 @@ function showQuizScreen(id) {
   window.scrollTo({ top: 0 });
 }
 
-/* ----- Đăng ký ----- */
+/* ----- Đăng ký -> máy chủ tạo lượt chơi ----- */
 $('#registerForm').addEventListener('submit', async (e) => {
   e.preventDefault();
   const name = $('#regName').value.trim();
@@ -260,68 +294,65 @@ $('#registerForm').addEventListener('submit', async (e) => {
   }
 
   err.hidden = true;
-  const phoneKey = digits.slice(-9); // 9 số cuối = định danh, 084/+84 đều khớp
-  quiz.player = { name, school, phone };
-  localStorage.setItem('uav_player', JSON.stringify(quiz.player));
-
-  // Ghi danh vào máy chủ — bộ đếm live cho Ban Tổ chức (như Kahoot)
-  // Trùng SĐT (409) thì KHÔNG thêm lần nữa (bộ đếm không phình) nhưng vẫn cho
-  // vào thi; lớp chặn "mỗi người 1 kết quả" nằm ở bước LƯU KẾT QUẢ (unique index).
-  if (!demoMode) {
-    try {
-      const r = await api('/register', { method: 'POST', body: { name, school, phone: digits } });
-      if (!r.ok && r.status !== 409) console.error('Ghi danh lỗi:', r.data);
-    } catch (_) { /* lỗi mạng: vẫn cho thi, database sẽ tự chặn trùng */ }
-  } else {
-    try {
-      const used = JSON.parse(localStorage.getItem('uav_demo_used') || '[]');
-      if (!used.includes(phoneKey)) {
-        used.push(phoneKey);
-        localStorage.setItem('uav_demo_used', JSON.stringify(used));
-        const n = (parseInt(localStorage.getItem('uav_demo_regs') || '0', 10) || 0) + 1;
-        localStorage.setItem('uav_demo_regs', String(n));
-      }
-    } catch (_) { /* bỏ qua */ }
+  try {
+    const res = await busy($('#registerForm button[type="submit"]'), 'Đang vào thi...', async () => {
+      await ensureGame();
+      return Api.startPlay({ name, school, phone });
+    });
+    quiz.session = { playId: res.playId, token: res.token, name };
+    saveSession();
+    quiz.violations = 0;
+    beginPlay(res);
+  } catch (error) {
+    showError(err, error.message);
   }
-
-  startQuiz();
 });
 
-function showError(el, msg) {
-  el.textContent = '⚠️ ' + msg;
-  el.hidden = false;
-}
+/* ----- Vào màn chơi từ phản hồi bat-dau (tạo mới hoặc tiếp tục) ----- */
+function beginPlay(res) {
+  if (res.finished) return showResult(res.result);
 
-/* ----- Bắt đầu chơi ----- */
-function startQuiz() {
-  const source = DB_QUESTIONS || QUESTIONS;
-  let list = source.map((item, originalIndex) => {
-    let answers = item.a.map((text, idx) => ({ text, correct: idx === item.c }));
-    if (CONFIG.QUIZ.SHUFFLE_ANSWERS) answers = shuffle(answers);
-    return { q: item.q, answers, originalIndex };
-  });
-  if (CONFIG.QUIZ.SHUFFLE_QUESTIONS) list = shuffle(list);
-
-  quiz.list = list;
-  quiz.index = 0;
-  quiz.score = 0;
-  quiz.correct = 0;
-  quiz.duration = 0;
-  quiz.violations = 0;
-  quiz.trail = [];
+  quiz.total = res.total;
+  quiz.secondsPerQuestion = res.secondsPerQuestion;
+  quiz.score = res.progress.score;
+  quiz.correct = res.progress.correctCount;
   updateViolationBadge();
 
-  $('#quizPlayerName').textContent = '👤 ' + quiz.player.name;
+  $('#quizPlayerName').textContent = '👤 ' + quiz.session.name;
   buildRunner();
   showQuizScreen('quizPlay');
-  renderQuestion();
+  renderQuestion(res.question);
   quizActive = true;
+}
+
+// Kết thúc lượt: dừng đồng hồ, tắt đếm rời màn hình, xoá lượt đã lưu
+function endPlay() {
+  stopTimer();
+  quizActive = false;
+  clearSession();
+}
+
+// Tải lại trang: có lượt đang dở thì hỏi máy chủ để chơi tiếp / xem kết quả
+async function resumeSavedPlay() {
+  const saved = loadSession() || quiz.session;
+  if (!saved) return;
+  quiz.session = saved;
+  try {
+    await ensureGame();
+    beginPlay(await Api.resumePlay(saved));
+    location.hash = '#minigame';
+  } catch (error) {
+    if (error.status === 403 || error.status === 404) {
+      clearSession();
+      renderGate(); // hết lượt dở -> áp lại cổng (nếu đang chưa mở / đã kết thúc)
+    } else showToast(error.message, 'error');
+  }
 }
 
 /* ----- Chống rời màn hình khi đang thi -----
    Chuyển tab / thu nhỏ cửa sổ / bấm sang ứng dụng khác đều bị đếm 1 lần vi phạm
    (mỗi đợt rời màn hình chỉ đếm 1 lần nhờ cờ awayCounted). Khi quay lại,
-   hiện cảnh báo đỏ. Số lần vi phạm được lưu cùng kết quả thi (cột violations). */
+   hiện cảnh báo đỏ. Số lần vi phạm được gửi kèm mỗi câu trả lời. */
 let quizActive = false;
 let awayCounted = false;
 let awayWarnTimer = null;
@@ -374,22 +405,16 @@ function updateViolationBadge() {
 const OBSTACLE_ICONS = ['☁️', '🎈', '🌩️', '🪁', '⛰️', '🌉', '🛰️'];
 const AMBIENT_LANES = [22, 78];  // 2 làn biên cho vật cản nền trôi qua
 const AMBIENT_ICONS = ['☁️', '🎈', '⛰️', '🛰️'];
-let ambientBuilt = false;
 
 function buildRunner() {
-  $('#runnerObstacles').innerHTML = '';
-  if (!ambientBuilt) {
-    for (let i = 0; i < 3; i++) spawnAmbient(i);
-    ambientBuilt = true;
-  }
-  setGateProgress(0);
+  $('#runnerObstacles').replaceChildren();
+  for (let i = 0; i < 3; i++) spawnAmbient(i);
+  setGateProgress(quiz.correct);
 }
 
 // Vật cản nền: trôi vĩnh viễn ở 2 làn biên, không bao giờ trúng drone
 function spawnAmbient(i) {
-  const ob = document.createElement('span');
-  ob.className = 'r3d-obstacle ambient';
-  ob.textContent = AMBIENT_ICONS[i % AMBIENT_ICONS.length];
+  const ob = h('span', 'r3d-obstacle ambient', AMBIENT_ICONS[i % AMBIENT_ICONS.length]);
   ob.style.left = AMBIENT_LANES[i % AMBIENT_LANES.length] + '%';
   ob.style.setProperty('--dur', (4.4 + i * 1.3).toFixed(2) + 's');
   ob.style.setProperty('--delay', (-i * 1.9).toFixed(2) + 's');
@@ -398,15 +423,12 @@ function spawnAmbient(i) {
 
 // Cổng về đích ở chân trời: to dần theo tiến độ trả lời đúng
 function setGateProgress(correct) {
-  const n = quiz.list.length;
-  const p = n ? correct / n : 0;
+  const p = quiz.total ? correct / quiz.total : 0;
   $('#r3dGate').style.transform = `translate(-50%, -84%) scale(${(0.55 + p * 1.05).toFixed(3)})`;
 }
 
 function spawnApproachObstacle() {
-  const ob = document.createElement('span');
-  ob.className = 'r3d-obstacle approach';
-  ob.textContent = OBSTACLE_ICONS[Math.floor(Math.random() * OBSTACLE_ICONS.length)];
+  const ob = h('span', 'r3d-obstacle approach', OBSTACLE_ICONS[Math.floor(Math.random() * OBSTACLE_ICONS.length)]);
   ob.style.left = '50%';
   $('#runnerObstacles').appendChild(ob);
   return ob;
@@ -452,9 +474,7 @@ function spawnSparks() {
   const holder = $('#runnerSparks');
   const icons = ['✨', '⭐', '💫'];
   for (let i = 0; i < 6; i++) {
-    const s = document.createElement('span');
-    s.className = 'spark';
-    s.textContent = icons[i % icons.length];
+    const s = h('span', 'spark', icons[i % icons.length]);
     s.style.setProperty('--sx', (Math.random() * 90 - 45).toFixed(0) + 'px');
     s.style.left = (20 + Math.random() * 60) + '%';
     s.style.top = (10 + Math.random() * 40) + '%';
@@ -466,71 +486,65 @@ function spawnSparks() {
 
 function spawnFloatScore(gained) {
   if (!gained) return;
-  const s = document.createElement('span');
-  s.className = 'float-score';
-  s.textContent = '+' + gained;
+  const s = h('span', 'float-score', '+' + gained);
   s.addEventListener('animationend', () => s.remove());
   $('#runnerDrone').appendChild(s);
 }
 
-/* ----- Hiển thị câu hỏi ----- */
-function renderQuestion() {
-  const item = quiz.list[quiz.index];
+/* ----- Hiển thị câu hỏi (do máy chủ phát, đáp án theo thứ tự gốc) ----- */
+function renderQuestion(q) {
+  quiz.question = q;
   quiz.locked = false;
+  // Xáo vị trí hiển thị; luôn gửi lại chỉ số GỐC cho máy chủ
+  quiz.order = shuffle(q.options.map((_, i) => i));
 
   // Drone trở lại trạng thái bình thường cho câu mới
   $('#runnerDrone').classList.remove('happy', 'crash');
   $('#runnerWorld').classList.remove('shake');
 
-  $('#quizQuestionNo').textContent = `Câu ${quiz.index + 1}/${quiz.list.length}`;
-  $('#quizMiniFill').style.width = (quiz.index / quiz.list.length * 100) + '%';
+  $('#quizQuestionNo').textContent = `Câu ${q.index + 1}/${quiz.total}`;
+  $('#quizMiniFill').style.width = (q.index / quiz.total * 100) + '%';
   $('#quizScore').textContent = quiz.score;
-  $('#quizQuestion').textContent = item.q;
+  $('#quizQuestion').textContent = q.stem;
 
-  const box = $('#quizAnswers');
-  box.innerHTML = '';
-  item.answers.forEach((ans, i) => {
-    const btn = document.createElement('button');
+  const buttons = quiz.order.map((originalIndex, pos) => {
+    const btn = h('button', 'answer');
     btn.type = 'button';
-    btn.className = 'answer';
-    btn.innerHTML = `<span class="answer-key">${KEY_NAMES[i]}</span><span>${escapeHTML(ans.text)}</span>`;
-    btn.addEventListener('click', () => answer(ans.correct, btn));
-    box.appendChild(btn);
+    btn.append(h('span', 'answer-key', String.fromCharCode(65 + pos)), h('span', '', q.options[originalIndex]));
+    btn.addEventListener('click', () => submitAnswer(originalIndex, btn));
+    return btn;
   });
+  $('#quizAnswers').replaceChildren(...buttons);
 
-  startTimer();
+  startTimer(q.secondsLeft);
 }
 
-/* ----- Đồng hồ đếm ngược ----- */
-function startTimer() {
+/* ----- Đồng hồ đếm ngược (tính theo mốc hết giờ, bắt đầu từ secondsLeft của máy chủ) ----- */
+function startTimer(secondsLeft) {
   stopTimer();
-  quiz.timeLeft = CONFIG.QUIZ.TIME_PER_QUESTION;
-  quiz.questionStart = Date.now();
-
-  const ring = $('#timerCircle');
+  const deadline = Date.now() + secondsLeft * 1000;
+  const total = quiz.secondsPerQuestion;
   const C = 163.36; // chu vi vòng tròn r=26
-  const number = $('#timerNumber');
+  const ring = $('#timerCircle');
   const ringBox = document.querySelector('.timer-ring');
 
-  const paint = () => {
-    number.textContent = quiz.timeLeft;
-    ring.style.strokeDashoffset = C * (1 - quiz.timeLeft / CONFIG.QUIZ.TIME_PER_QUESTION);
-    const danger = quiz.timeLeft <= 5;
-    ringBox.classList.toggle('danger', danger);
-    $('#quizTimerText').textContent = quiz.timeLeft + 's';
-    $('#quizTimerText').classList.toggle('danger', danger);
+  const tick = () => {
+    const left = Math.max(0, Math.ceil((deadline - Date.now()) / 1000));
+    if (left !== quiz.timeLeft) {
+      quiz.timeLeft = left;
+      const danger = left <= 5;
+      $('#timerNumber').textContent = left;
+      ring.style.strokeDashoffset = C * (1 - left / total);
+      ringBox.classList.toggle('danger', danger);
+      $('#quizTimerText').textContent = left + 's';
+      $('#quizTimerText').classList.toggle('danger', danger);
+    }
+    if (left <= 0 && !quiz.locked) submitAnswer(null, null); // hết giờ
   };
 
-  paint();
-  quiz.timerId = setInterval(() => {
-    quiz.timeLeft--;
-    quiz.duration++;
-    paint();
-    if (quiz.timeLeft <= 0) {
-      stopTimer();
-      answer(false, null); // hết giờ
-    }
-  }, 1000);
+  quiz.timeLeft = -1; // buộc vẽ lại lần đầu
+  tick();
+  quiz.timerId = setInterval(tick, 250);
 }
 
 function stopTimer() {
@@ -538,108 +552,105 @@ function stopTimer() {
   quiz.timerId = null;
 }
 
-/* ----- Chọn đáp án ----- */
-function answer(correct, chosenBtn) {
+/* ----- Gửi đáp án (choice = chỉ số gốc, null = hết giờ) ----- */
+async function submitAnswer(choice, chosenBtn) {
   if (quiz.locked) return;
   quiz.locked = true;
+
+  const buttons = [...$$('#quizAnswers .answer')];
+  buttons.forEach((btn) => { btn.disabled = true; });
+  if (chosenBtn) chosenBtn.classList.add('pending');
+
+  let res;
+  try {
+    res = await Api.answer({
+      ...quiz.session,
+      questionId: quiz.question.id,
+      choice,
+      awayCount: quiz.violations,
+    });
+  } catch (error) {
+    return recoverFromAnswerError(error, buttons, chosenBtn);
+  }
   stopTimer();
 
-  const item = quiz.list[quiz.index];
-  const buttons = $$('#quizAnswers .answer');
-
-  buttons.forEach((btn, i) => {
-    btn.disabled = true;
-    if (item.answers[i].correct) btn.classList.add('correct');
+  // Tô đúng/sai theo correctIndex của máy chủ (đổi về vị trí đang hiển thị)
+  const shownCorrect = quiz.order.indexOf(res.correctIndex);
+  buttons.forEach((btn, pos) => {
+    btn.classList.remove('pending');
+    if (pos === shownCorrect) btn.classList.add('correct');
     else if (btn === chosenBtn) btn.classList.add('wrong');
     else btn.classList.add('dim');
   });
 
-  let gained = 0;
-  if (correct) {
-    quiz.correct++;
-    const speedBonus = Math.max(0, quiz.timeLeft);
-    gained = CONFIG.QUIZ.POINTS_PER_CORRECT + Math.round(speedBonus * CONFIG.QUIZ.SPEED_BONUS_MAX / CONFIG.QUIZ.TIME_PER_QUESTION);
-    quiz.score += gained;
-    $('#quizScore').textContent = quiz.score;
-  }
+  quiz.score = res.progress.score;
+  quiz.correct = res.progress.correctCount;
+  $('#quizScore').textContent = quiz.score;
+  $('#quizMiniFill').style.width = (res.progress.index / quiz.total * 100) + '%';
+  if (res.finished) endPlay();
 
-  // Nhật ký lựa chọn: ai chọn đáp án nào, lúc mấy giờ, đúng/sai, còn bao nhiêu giây
-  quiz.trail.push({
-    q: quiz.index + 1,
-    question: item.q,
-    answer: chosenBtn ? chosenBtn.textContent.trim() : null, // null = hết giờ không chọn
-    correct: !!correct,
-    sec_left: quiz.timeLeft,
-    at: new Date().toISOString(),
-  });
-
-  runnerFly(correct, gained);
+  runnerFly(res.correct, res.gained);
 
   setTimeout(() => {
-    quiz.index++;
-    if (quiz.index >= quiz.list.length) finishQuiz();
-    else renderQuestion();
-  }, correct ? 750 : 1350);
+    if (res.finished) showResult(res.result);
+    else renderQuestion(res.question);
+  }, res.correct ? 750 : 1350);
 }
 
-/* ----- Kết thúc ----- */
-async function finishQuiz() {
-  stopTimer();
-  quizActive = false;
-  const perfect = quiz.correct === quiz.list.length;
+async function recoverFromAnswerError(error, buttons, chosenBtn) {
+  showToast(error.message, 'error');
+  if (error.status === 409) {
+    // Lệch trạng thái với máy chủ (vd. đã nộp câu này) -> đồng bộ lại
+    quiz.locked = false;
+    return resumeSavedPlay();
+  }
+  if (error.status === 403 || error.status === 404) {
+    endPlay();
+    return showQuizScreen('quizIntro');
+  }
+  // Lỗi mạng/máy chủ: chờ ngắn rồi cho chọn lại (hết giờ sẽ tự gửi lại)
+  setTimeout(() => {
+    buttons.forEach((btn) => { btn.disabled = false; });
+    if (chosenBtn) chosenBtn.classList.remove('pending');
+    quiz.locked = false;
+  }, 2000);
+}
+
+/* ----- Kết quả (số liệu do máy chủ tính) ----- */
+function showResult(result) {
+  endPlay();
   $('#quizMiniFill').style.width = '100%';
 
-  $('#resultScore').textContent = quiz.score;
-  $('#resultCorrect').textContent = `${quiz.correct}/${quiz.list.length}`;
-  $('#resultTime').textContent = fmtDuration(quiz.duration);
-  $('#resultName').textContent = quiz.player.name;
+  $('#resultScore').textContent = result.score;
+  $('#resultCorrect').textContent = `${result.correctCount}/${result.total}`;
+  $('#resultTime').textContent = fmtDuration(result.durationMs);
+  $('#resultName').textContent = quiz.session.name;
 
   const rv = $('#resultViolations');
-  if (rv) {
-    rv.hidden = !quiz.violations;
-    $('#resultViolationsCount').textContent = quiz.violations;
-  }
-
-  // Vòng điểm animate
-  const maxScore = quiz.list.length * (CONFIG.QUIZ.POINTS_PER_CORRECT + CONFIG.QUIZ.SPEED_BONUS_MAX);
-  const C = 326.7;
-  requestAnimationFrame(() => {
-    $('#resultRing').style.strokeDashoffset = C * (1 - Math.min(1, quiz.score / maxScore));
-  });
+  rv.hidden = !quiz.violations;
+  $('#resultViolationsCount').textContent = quiz.violations;
 
   const note = $('#resultSaveNote');
-  note.className = 'result-note';
-  note.textContent = 'Đang lưu kết quả...';
+  note.className = 'result-note ok';
+  note.textContent = '✅ Kết quả đã được ghi nhận vào bảng vàng chung!' +
+    (result.rank ? ` Hạng hiện tại của bạn: #${result.rank}.` : '');
 
+  // Vòng điểm animate (điểm tối đa lấy theo luật chơi của máy chủ)
+  const C = 326.7;
+  const maxScore = result.total * (game.pointsPerCorrect + game.speedBonusMax);
   showQuizScreen('quizResult');
   $('#resultRing').style.strokeDashoffset = C; // reset trước khi animate
+  requestAnimationFrame(() => {
+    $('#resultRing').style.strokeDashoffset = C * (1 - Math.min(1, result.score / maxScore));
+  });
 
-  const saved = await saveResult();
-  if (saved === 'ok') {
-    note.className = 'result-note ok';
-    note.textContent = demoMode
-      ? '✅ Kết quả đã lưu (chế độ Demo trên máy này).'
-      : '✅ Kết quả đã được lưu vào bảng vàng chung!';
-  } else if (saved === 'duplicate') {
-    note.className = 'result-note';
-    note.textContent = '⚠️ Số điện thoại này đã được dùng để thi rồi — mỗi người chỉ được thi 1 lần, kết quả lần này không ghi nhận.';
-  } else if (saved === 'gate') {
-    note.className = 'result-note';
-    note.textContent = '🔒 Cổng sự kiện vừa đóng — kết quả lần này không được ghi nhận. Liên hệ Ban Tổ chức nếu cần hỗ trợ.';
-  } else {
-    note.className = 'result-note';
-    note.textContent = '⚠️ Không lưu được kết quả. Vui lòng kiểm tra kết nối mạng và thử lại.';
-  }
-
-  celebrate(perfect);
+  celebrate(result.correctCount === result.total);
 }
 
 /* ----- Confetti ăn mừng khi drone về đích ----- */
 const CONFETTI_COLORS = ['#22d3ee', '#38bdf8', '#818cf8', '#fbbf24', '#34d399', '#f472b6'];
 
 function celebrate(perfect) {
-  if (!window.confetti) return; // CDN không tải được -> bỏ qua
-
   const base = {
     colors: CONFETTI_COLORS,
     ticks: 160,
@@ -665,92 +676,19 @@ function celebrate(perfect) {
   }
 }
 
-/* ----- Lưu kết quả ----- */
-async function saveResult() {
-  const row = {
-    name: quiz.player.name,
-    school: quiz.player.school,
-    phone: quiz.player.phone || null,
-    correct_count: quiz.correct,
-    total_questions: quiz.list.length,
-    duration_seconds: quiz.duration,
-    score: quiz.score,
-    violations: quiz.violations || 0,
-    answer_log: quiz.trail.length ? quiz.trail : null,
-  };
-
-  if (demoMode) {
-    try {
-      const usedKey = (row.phone || '').replace(/[^0-9]/g, '').slice(-9);
-      const used = JSON.parse(localStorage.getItem('uav_demo_used_results') || '[]');
-      if (usedKey && used.includes(usedKey)) return Promise.resolve('duplicate');
-      used.push(usedKey);
-      localStorage.setItem('uav_demo_used_results', JSON.stringify(used));
-      const list = JSON.parse(localStorage.getItem('uav_demo_scores') || '[]');
-      list.push({ ...row, created_at: new Date().toISOString() });
-      localStorage.setItem('uav_demo_scores', JSON.stringify(list));
-      return Promise.resolve('ok');
-    } catch (_) {
-      return Promise.resolve('error');
-    }
-  }
-
-  try {
-    const r = await api('/results', { method: 'POST', body: row });
-    if (r.ok) return 'ok';
-    if (r.status === 409) return 'duplicate'; // SĐT này đã thi rồi (unique index)
-    if (r.status === 403) return 'gate';      // cổng sự kiện vừa đóng
-    console.error('Lưu kết quả lỗi:', r.data);
-    return 'error';
-  } catch (e) {
-    console.error(e);
-    return 'error';
-  }
-}
-
-// Nút "Chơi lại" -> về màn đăng ký (giữ sẵn thông tin)
-$('#btnReplay').addEventListener('click', () => {
-  showQuizScreen('quizRegister');
-});
-
 /* ============================================================
-   BẢNG VÀNG
+   BẢNG VÀNG (máy chủ đã xếp hạng sẵn)
    ============================================================ */
-let lbTimer = null;
-
-async function fetchScores() {
-  if (demoMode) {
-    try { return JSON.parse(localStorage.getItem('uav_demo_scores') || '[]'); }
-    catch (_) { return []; }
-  }
-  try {
-    const r = await api('/leaderboard?limit=300');
-    if (!r.ok) { console.error(r.data); return null; }
-    return r.data || [];
-  } catch (e) {
-    console.error(e);
-    return null;
-  }
-}
-
 async function loadLeaderboard() {
-  const data = await fetchScores();
-  if (data === null) {
-    showToast('Không tải được bảng vàng. Kiểm tra kết nối mạng.', 'error');
-    return;
+  try {
+    const data = await refreshGame();
+    renderLeaderboard(data.leaderboard);
+    const players = $('#lbPlayers');
+    players.hidden = false;
+    players.textContent = `👥 ${data.stats.players} người đã tham gia • ${data.stats.finished} người hoàn thành`;
+  } catch (error) {
+    showToast(error.message, 'error');
   }
-
-  // Mỗi người chỉ tính kết quả tốt nhất (theo tên + trường)
-  const seen = new Map();
-  for (const row of data) {
-    const key = (row.name || '').trim().toLowerCase() + '|' + (row.school || '').trim().toLowerCase();
-    if (!seen.has(key)) seen.set(key, row);
-  }
-  const ranked = [...seen.values()]
-    .sort((a, b) => b.correct_count - a.correct_count || a.duration_seconds - b.duration_seconds)
-    .slice(0, CONFIG.LEADERBOARD_TOP);
-
-  renderLeaderboard(ranked);
 }
 
 function renderLeaderboard(list) {
@@ -759,44 +697,42 @@ function renderLeaderboard(list) {
 
   if (!list.length) {
     podium.hidden = true;
-    body.innerHTML = '<div class="lb-empty">Chưa có kết quả nào. Hãy là người đầu tiên chinh phục thử thách! 🚀</div>';
+    body.replaceChildren(h('div', 'lb-empty', 'Chưa có kết quả nào. Hãy là người đầu tiên chinh phục thử thách! 🚀'));
     return;
   }
 
   // Bục vinh danh Top 3
   podium.hidden = false;
-  const medals = ['1', '2', '3'];
-  medals.forEach((pos) => {
+  ['1', '2', '3'].forEach((pos) => {
     const row = list[Number(pos) - 1];
+    document.querySelector('.podium-item.pos-' + pos).style.display = row ? '' : 'none';
     if (!row) return;
     $('#podName' + pos).textContent = row.name;
     $('#podSchool' + pos).textContent = row.school;
     $('#podScore' + pos).textContent = row.score + ' điểm';
   });
-  ['1', '2', '3'].forEach((pos) => {
-    const item = document.querySelector('.podium-item.pos-' + pos);
-    item.style.display = list[Number(pos) - 1] ? '' : 'none';
-  });
 
   // Danh sách
-  body.innerHTML = list.map((row, i) => {
-    const rank = i + 1;
-    const rankCell = rank <= 3 ? ['🥇', '🥈', '🥉'][rank - 1] : rank;
-    return `
-      <div class="lb-row${rank <= 3 ? ' top' + rank : ''}" style="animation-delay:${i * 0.04}s">
-        <div><span class="lb-rank">${rankCell}</span></div>
-        <div class="lb-name">${escapeHTML(row.name)}</div>
-        <div class="lb-school">${escapeHTML(row.school)}</div>
-        <div class="lb-stat">${row.correct_count}/${row.total_questions}</div>
-        <div class="lb-stat">${fmtDuration(row.duration_seconds)}</div>
-        <div class="lb-score">${row.score}</div>
-      </div>`;
-  }).join('');
+  body.replaceChildren(...list.map((row, i) => {
+    const rowEl = h('div', 'lb-row' + (row.rank <= 3 ? ' top' + row.rank : ''));
+    rowEl.style.animationDelay = (i * 0.04) + 's';
+    const rankCell = h('div');
+    rankCell.append(h('span', 'lb-rank', row.rank <= 3 ? ['🥇', '🥈', '🥉'][row.rank - 1] : row.rank));
+    rowEl.append(
+      rankCell,
+      h('div', 'lb-name', row.name),
+      h('div', 'lb-school', row.school),
+      h('div', 'lb-stat', `${row.correctCount}/${row.total}`),
+      h('div', 'lb-stat', fmtDuration(row.durationMs)),
+      h('div', 'lb-score', row.score),
+    );
+    return rowEl;
+  }));
 }
 
-// Tự động làm mới khi đang ở trang bảng vàng
+// Tự động làm mới khi đang xem bảng vàng (dừng khi tab bị ẩn)
 setInterval(() => {
-  if (!$('#view-leaderboard').hidden) loadLeaderboard();
+  if (!document.hidden && !$('#view-leaderboard').hidden) loadLeaderboard();
 }, CONFIG.REFRESH_LEADERBOARD_SEC * 1000);
 
 /* ============================================================
@@ -813,24 +749,16 @@ $('#askForm').addEventListener('submit', async (e) => {
   const school = $('#askSchool').value.trim();
   const content = $('#askContent').value.trim();
   const err = $('#askError');
-  const btn = $('#btnSendQuestion');
 
   err.hidden = true;
   if (name.length < 2) return showError(err, 'Vui lòng nhập họ tên đầy đủ.');
   if (school.length < 2) return showError(err, 'Vui lòng nhập tên trường.');
   if (content.length < 5) return showError(err, 'Vui lòng nhập nội dung câu hỏi.');
 
-  btn.disabled = true;
-  btn.textContent = 'Đang gửi...';
-
-  const ok = await saveQuestion({ name, school, content });
-
-  btn.disabled = false;
-  btn.textContent = 'Gửi câu hỏi ✈️';
-
-  if (!ok) {
-    showError(err, 'Không gửi được câu hỏi. Vui lòng kiểm tra kết nối mạng và thử lại.');
-    return;
+  try {
+    await busy($('#btnSendQuestion'), 'Đang gửi...', () => Api.ask({ name, school, content }));
+  } catch (error) {
+    return showError(err, error.message);
   }
 
   $('#askForm').reset();
@@ -846,29 +774,12 @@ $('#btnAskAgain').addEventListener('click', () => {
   $('#askForm').hidden = false;
 });
 
-async function saveQuestion({ name, school, content }) {
-  if (demoMode) {
-    try {
-      const list = JSON.parse(localStorage.getItem('uav_demo_questions') || '[]');
-      list.push({ name, school, content, created_at: new Date().toISOString() });
-      localStorage.setItem('uav_demo_questions', JSON.stringify(list));
-      return true;
-    } catch (_) {
-      return false;
-    }
-  }
-  try {
-    const r = await api('/questions', { method: 'POST', body: { name, school, content } });
-    if (!r.ok) { console.error(r.data); return false; }
-    return true;
-  } catch (e) {
-    console.error(e);
-    return false;
-  }
-}
-
 /* ---------- Khởi động ---------- */
 fillEventInfo();
 watchReveals();
 navigate();
-refreshGate(); // cổng sự kiện: đóng -> overlay đếm ngược; mất mạng -> chế độ Demo
+
+// Tải luật chơi/trạng thái game rồi mới tiếp tục lượt đang dở (nếu có)
+refreshGame()
+  .catch((error) => setGameNote(error.message, error.status === 404))
+  .then(resumeSavedPlay);

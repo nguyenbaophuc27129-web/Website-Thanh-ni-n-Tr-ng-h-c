@@ -111,14 +111,6 @@ body {
 .nav-toggle.open span:nth-child(2) { opacity: 0; }
 .nav-toggle.open span:nth-child(3) { transform: translateY(-7px) rotate(-45deg); }
 
-.demo-banner {
-  position: sticky; top: 63px; z-index: 49;
-  background: rgba(251, 191, 36, .12);
-  border-bottom: 1px solid rgba(251, 191, 36, .3);
-  color: #fde68a; font-size: .85rem;
-  padding: 9px 20px; text-align: center;
-}
-
 /* ---------- Banner Nghị quyết 57-NQ/TW ---------- */
 .topbanner {
   position: relative; z-index: 51;
@@ -705,6 +697,9 @@ main { max-width: 1120px; margin: 0 auto; padding: 0 20px 60px; }
 }
 .answer.wrong .answer-key { background: var(--red); color: #2f0909; border-color: transparent; }
 .answer.dim { opacity: .45; }
+.answer.pending { border-color: var(--cyan); background: rgba(34, 211, 238, .1); opacity: 1; }
+.answer.pending .answer-key { animation: pulse-key .8s ease-in-out infinite; }
+@keyframes pulse-key { 50% { opacity: .45; } }
 @keyframes pop { 50% { transform: scale(1.02); } }
 
 /* ---------- Kết quả ---------- */
@@ -789,6 +784,7 @@ main { max-width: 1120px; margin: 0 auto; padding: 0 20px 60px; }
 .lb-school { color: var(--muted); font-size: .86rem; }
 .lb-stat { text-align: center; color: var(--muted); }
 .lb-score { text-align: center; font-weight: 800; color: var(--cyan); }
+.lb-players { margin-top: 8px; font-size: .88rem; color: var(--muted); }
 .lb-empty { padding: 44px 20px; text-align: center; color: var(--muted); }
 
 /* ---------- Gửi câu hỏi ---------- */
@@ -825,9 +821,6 @@ main { max-width: 1120px; margin: 0 auto; padding: 0 20px 60px; }
   padding: 14px 20px 22px;
   border-top: 1px solid rgba(148, 190, 255, .07);
 }
-.footer-copy .footer-sep { margin: 0 6px; }
-.footer-copy .admin-link { color: rgba(157, 176, 204, .75); text-decoration: none; border-bottom: 1px dashed rgba(157, 176, 204, .4); }
-.footer-copy .admin-link:hover { color: var(--cyan); border-color: var(--cyan); }
 
 /* ---------- Toast ---------- */
 .toast {
@@ -870,7 +863,6 @@ main { max-width: 1120px; margin: 0 auto; padding: 0 20px 60px; }
   }
   .nav-links.open { display: flex; }
   .nav-toggle { display: block; }
-  .demo-banner { top: 62px; font-size: .8rem; }
 
   .topbanner { padding: 9px 14px; }
   .tb-line1 { font-size: .66rem; letter-spacing: .2px; }
@@ -941,6 +933,8 @@ main { max-width: 1120px; margin: 0 auto; padding: 0 20px 60px; }
   padding: 10px 14px; border-radius: 10px; margin-bottom: 16px;
 }
 .result-violation b { color: #ef4444; }
+.lb-cta { margin-top: 22px; }
+#gameNote { margin-bottom: 18px; text-align: center; }
 
 /* ---------- Cổng mở/đóng sự kiện (theo lịch Ban Tổ chức) ---------- */
 .gate-overlay {
@@ -983,3 +977,4 @@ main { max-width: 1120px; margin: 0 auto; padding: 0 20px 60px; }
   font-weight: 800; font-size: clamp(1.2rem, 4vw, 1.7rem);
   color: var(--cyan); letter-spacing: 2px;
 }
+.gate-card .btn { margin-top: 22px; }

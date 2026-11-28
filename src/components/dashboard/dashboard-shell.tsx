@@ -8,7 +8,7 @@ import {
   FileBarChart, BarChart3, Trophy, FileText, BellRing, LifeBuoy, FolderOpen,
   Network, Users, ShieldCheck, Database, Settings, LogOut, Globe, Menu, X, ChevronDown,
   Radio, Sparkles, Flag, MessagesSquare, PenLine, MonitorPlay, BookMarked, MapPinned,
-  GraduationCap, UserCircle, Bot, Vote, UserCheck, Award,
+  GraduationCap, UserCircle, Bot, Vote, UserCheck, Award, Gamepad2,
 } from "lucide-react";
 import { useAuth, ROLE_LABELS } from "@/lib/auth-context";
 import { useStore } from "@/lib/store-context";
@@ -51,6 +51,7 @@ export const ROUTE_PERMS: Record<string, string[]> = {
   "/quan-tri/xuat-ban/dang-bai": ["post.manage", "post.publish"],
   "/quan-tri/dong-gop": ["contribution.review", "post.manage"],
   "/quan-tri/thi": ["quiz.manage", "quiz.result"],
+  "/quan-tri/minigame": ["minigame.manage"],
 
   // Báo cáo & xếp hạng
   "/quan-tri/bao-cao": ["report.create", "report.manage"],
@@ -287,6 +288,8 @@ export function DashboardShell({ children }: { children: ReactNode }) {
     mediaItems.push({ href: "/quan-tri/dong-gop", label: "Duyệt đóng góp", icon: PenLine, badge: pendingContributions || undefined });
   }
   mediaItems.push({ href: "/quan-tri/thi", label: "Thi trực tuyến", icon: MonitorPlay });
+  // Chỉ hiện khi có quyền minigame.manage (TW có "*") — isItemAllowed lọc theo ROUTE_PERMS
+  mediaItems.push({ href: "/quan-tri/minigame", label: "Minigame sự kiện", icon: Gamepad2 });
   groups.push({ title: "Truyền thông", items: mediaItems });
 
   const reportItems: NavItem[] = [{ href: "/quan-tri/bao-cao", label: "Báo cáo", icon: FileBarChart }];
