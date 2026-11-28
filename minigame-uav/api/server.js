@@ -281,7 +281,10 @@ route('POST', /^\/api\/results$/, async (req, res) => {
          (name, school, phone, correct_count, total_questions,
           duration_seconds, score, violations, answer_log)
        values ($1, $2, $3, $4, $5, $6, $7, $8, $9)`,
-      [r.name, r.school, r.phone, r.correct, r.total, r.dur, r.score, r.viol, r.log]
+      // answer_log: JSON.stringify bắt buộc — node-pg biến mảng JS thành array
+      // literal Postgres {..} chứ không phải JSON nếu truyền mảng trực tiếp
+      [r.name, r.school, r.phone, r.correct, r.total, r.dur, r.score, r.viol,
+       r.log ? JSON.stringify(r.log) : null]
     );
     sendJSON(res, 200, { ok: true });
   } catch (err) {
