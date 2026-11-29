@@ -728,6 +728,15 @@ main { max-width: 1120px; margin: 0 auto; padding: 0 20px 60px; }
 .result-note { font-size: .88rem; color: var(--muted); margin-bottom: 20px; }
 .result-note.ok { color: var(--green); }
 
+/* Kết quả chờ công bố (cổng chưa đóng) + bảng vàng chờ đóng cổng */
+.result-pending-icon { font-size: 46px; line-height: 1.2; }
+.result-pending h2 { margin: 10px 0 8px; }
+.result-pending p { color: var(--muted); max-width: 46ch; margin: 0 auto; }
+.lb-wait { text-align: center; padding: 32px 24px; max-width: 640px; margin: 0 auto 22px; }
+.lb-wait-icon { font-size: 42px; line-height: 1.2; }
+.lb-wait h2 { margin: 10px 0 8px; }
+.lb-wait p { color: var(--muted); margin: 0; }
+
 /* ---------- Bảng vàng ---------- */
 .podium {
   display: grid; grid-template-columns: repeat(3, 1fr);

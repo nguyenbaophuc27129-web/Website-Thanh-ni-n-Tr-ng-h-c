@@ -297,16 +297,18 @@ async function buildBoard(codeRaw: string): Promise<BoardData | PublicActionErro
 }
 
 /**
- * GET /api/minigame/[code] — thông tin game + bảng vàng, cache ~10 giây theo mã.
+ * GET /api/minigame/[code] — thông tin game + bảng vàng (chỉ công bố khi cổng đã đóng), cache ~10 giây theo mã.
  * Trạng thái hiệu lực và serverNow tính LÚC TRẢ (không đóng băng trong cache) để cổng mở đúng giây.
  */
 export async function getPublicBoard(codeRaw: string) {
-  const { schedule, game, ...rest } = await cachedBoard(codeRaw);
+  const { schedule, game, leaderboard, ...rest } = await cachedBoard(codeRaw);
   const nowMs = Date.now();
   const status = effectiveState(schedule, nowMs);
   if (status === "DRAFT") throw gameNotOpenYet();
   return {
     ...rest,
+    // Bảng vàng chỉ công bố khi cổng đóng — trước đó trả rỗng để không ai xem trộm qua API
+    leaderboard: status === "CLOSED" ? leaderboard : [],
     game: { ...game, status, opensAt: isoOrNull(schedule.opens_at), closesAt: isoOrNull(schedule.closes_at) },
     serverNow: new Date(nowMs).toISOString(),
   };
@@ -402,18 +404,20 @@ async function resultOf(db: Queryable, play: Pick<PlayRow, "id" | "game_id" | "c
   };
 }
 
-/** Trạng thái lượt chơi trả cho trình duyệt (bắt đầu / tiếp tục) */
+/** Trạng thái lượt chơi trả cho trình duyệt (bắt đầu / tiếp tục) — không lộ điểm / số câu đúng khi đang mở */
 async function playState(db: Queryable, game: GameRow, play: PlayRow) {
   const base = {
     playId: Number(play.id),
     total: play.question_order.length,
     secondsPerQuestion: game.seconds_per_question,
-    progress: { index: play.current_index, score: play.score, correctCount: play.correct_count, awayCount: play.away_count },
+    progress: { index: play.current_index, awayCount: play.away_count },
     // Chỉ tên (không SĐT / trường) để màn kết quả hiển thị
     player: { name: play.player_name },
   };
   if (play.status === "FINISHED") {
-    return { ...base, question: null, finished: true, result: await resultOf(db, play) };
+    // Kết quả cá nhân chỉ trả khi game đã đóng — trước đó trả null để không lộ điểm / hạng sớm
+    const reveal = effectiveState(game, Date.now()) === "CLOSED";
+    return { ...base, question: null, finished: true, result: reveal ? await resultOf(db, play) : null };
   }
   const elapsed = Number(play.elapsed_ms ?? 0);
   const question = await questionOut(
@@ -542,19 +546,17 @@ export async function answerQuestion(codeRaw: string, body: Record<string, unkno
       [play.id, JSON.stringify([record]), nextIndex, finished, correct ? 1 : 0, gained, spentMs, away],
     );
 
-    const progress = { index: nextIndex, score: updated.score, correctCount: updated.correct_count, awayCount: updated.away_count };
+    const progress = { index: nextIndex, awayCount: updated.away_count };
     const question = finished
       ? null
       : await questionOut(client, Number(updated.question_order[nextIndex]), nextIndex, seconds);
+    // KHÔNG trả đúng/sai, đáp án đúng hay điểm từng câu — chống ghi nhớ đáp án rồi thi lại bằng SĐT khác.
+    // Kết quả tổng chỉ trả khi game đã đóng (BTC chốt giờ mới công bố cùng bảng vàng).
     return {
-      correct,
-      correctIndex: q.correct_index,
-      gained,
-      timedOut,
       progress,
       question,
       finished,
-      result: finished ? await resultOf(client, updated) : null,
+      result: finished && effectiveState(game, Date.now()) === "CLOSED" ? await resultOf(client, updated) : null,
     };
   });
 }

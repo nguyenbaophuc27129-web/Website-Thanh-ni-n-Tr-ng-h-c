@@ -212,7 +212,6 @@
         <div class="quiz-topbar">
           <div class="quiz-player" id="quizPlayerName"></div>
           <div class="quiz-violations" id="quizViolations" hidden>🚫 Rời màn hình: <b id="quizViolationsCount">0</b></div>
-          <div class="quiz-score">Điểm: <b id="quizScore">0</b></div>
         </div>
         <div class="quiz-progress-text"><span id="quizQuestionNo">Câu 1/12</span><span id="quizTimerText">20s</span></div>
 
@@ -275,17 +274,26 @@
           <h1>Hoàn thành <span class="gradient-text">thử thách!</span></h1>
         </div>
         <div class="card result-card reveal">
-          <div class="result-score">
-            <svg viewBox="0 0 120 120">
-              <circle class="result-bg" cx="60" cy="60" r="52"/>
-              <circle class="result-fill" id="resultRing" cx="60" cy="60" r="52"/>
-            </svg>
-            <div class="result-score-text"><b id="resultScore">0</b><span>tổng điểm</span></div>
+          <!-- Cổng chưa đóng: không hiện điểm, chỉ báo đã ghi nhận -->
+          <div id="resultPending">
+            <div class="result-pending-icon">🔒</div>
+            <h2>Bạn đã hoàn thành thử thách!</h2>
+            <p>Bài làm của bạn đã được ghi nhận. Vì bảo đảm công bằng, điểm số <b>không hiển thị ngay</b> — kết quả và bảng vàng sẽ được công bố ngay khi cổng minigame đóng<span id="resultPendingTime"></span>.</p>
           </div>
-          <div class="result-stats">
-            <div class="rstat"><span id="resultCorrect">0/0</span><small>câu đúng</small></div>
-            <div class="rstat"><span id="resultTime">0s</span><small>thời gian</small></div>
-            <div class="rstat"><span id="resultName">—</span><small>người chơi</small></div>
+          <!-- Cổng đã đóng: công bố điểm cá nhân -->
+          <div id="resultDetail" hidden>
+            <div class="result-score">
+              <svg viewBox="0 0 120 120">
+                <circle class="result-bg" cx="60" cy="60" r="52"/>
+                <circle class="result-fill" id="resultRing" cx="60" cy="60" r="52"/>
+              </svg>
+              <div class="result-score-text"><b id="resultScore">0</b><span>tổng điểm</span></div>
+            </div>
+            <div class="result-stats">
+              <div class="rstat"><span id="resultCorrect">0/0</span><small>câu đúng</small></div>
+              <div class="rstat"><span id="resultTime">0s</span><small>thời gian</small></div>
+              <div class="rstat"><span id="resultName">—</span><small>người chơi</small></div>
+            </div>
           </div>
           <p class="result-violation" id="resultViolations" hidden>⚠️ Bạn đã rời khỏi màn hình thi <b id="resultViolationsCount">0</b> lần — Ban Tổ chức có ghi nhận.</p>
           <p class="result-note" id="resultSaveNote"></p>
@@ -306,13 +314,20 @@
         <p class="lb-players" id="lbPlayers" hidden></p>
       </div>
 
+      <!-- Bảng vàng chỉ công bố khi cổng minigame đóng -->
+      <div class="card lb-wait reveal" id="lbWait" hidden>
+        <div class="lb-wait-icon">🔒</div>
+        <h2>Bảng vàng chưa được công bố</h2>
+        <p>Để bảo đảm công bằng, bảng vàng chỉ hiển thị ngay khi cổng minigame đóng<span id="lbWaitTime"></span>. Bạn hãy quay lại sau nhé!</p>
+      </div>
+
       <div class="podium reveal" id="podium" hidden>
         <div class="podium-item pos-2"><div class="podium-medal">🥈</div><div class="podium-name" id="podName2">—</div><div class="podium-school" id="podSchool2">—</div><div class="podium-score" id="podScore2">0</div><div class="podium-bar bar-2">2</div></div>
         <div class="podium-item pos-1"><div class="podium-medal">🥇</div><div class="podium-name" id="podName1">—</div><div class="podium-school" id="podSchool1">—</div><div class="podium-score" id="podScore1">0</div><div class="podium-bar bar-1">1</div></div>
         <div class="podium-item pos-3"><div class="podium-medal">🥉</div><div class="podium-name" id="podName3">—</div><div class="podium-school" id="podSchool3">—</div><div class="podium-score" id="podScore3">0</div><div class="podium-bar bar-3">3</div></div>
       </div>
 
-      <div class="card lb-card reveal">
+      <div class="card lb-card reveal" id="lbCard">
         <div class="lb-head"><span>#</span><span>Sinh viên</span><span>Trường</span><span>Đúng</span><span>Thời gian</span><span>Điểm</span></div>
         <div class="lb-body" id="lbBody">
           <div class="lb-empty">Chưa có kết quả nào. Hãy là người đầu tiên chinh phục thử thách! 🚀</div>

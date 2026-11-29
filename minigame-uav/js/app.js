@@ -243,8 +243,6 @@ const quiz = {
   secondsPerQuestion: 0,
   question: null,    // câu hiện tại { id, index, stem, options, secondsLeft }
   order: [],         // order[vị trí hiển thị] = chỉ số GỐC của đáp án
-  score: 0,
-  correct: 0,
   timerId: null,
   timeLeft: 0,
   locked: false,     // đang gửi đáp án / đã chọn
@@ -314,8 +312,6 @@ function beginPlay(res) {
 
   quiz.total = res.total;
   quiz.secondsPerQuestion = res.secondsPerQuestion;
-  quiz.score = res.progress.score;
-  quiz.correct = res.progress.correctCount;
   updateViolationBadge();
 
   $('#quizPlayerName').textContent = '👤 ' + quiz.session.name;
@@ -409,7 +405,7 @@ const AMBIENT_ICONS = ['☁️', '🎈', '⛰️', '🛰️'];
 function buildRunner() {
   $('#runnerObstacles').replaceChildren();
   for (let i = 0; i < 3; i++) spawnAmbient(i);
-  setGateProgress(quiz.correct);
+  setGateProgress(0);
 }
 
 // Vật cản nền: trôi vĩnh viễn ở 2 làn biên, không bao giờ trúng drone
@@ -421,9 +417,9 @@ function spawnAmbient(i) {
   $('#runnerObstacles').appendChild(ob);
 }
 
-// Cổng về đích ở chân trời: to dần theo tiến độ trả lời đúng
-function setGateProgress(correct) {
-  const p = quiz.total ? correct / quiz.total : 0;
+// Cổng về đích ở chân trời: to dần theo tiến độ số câu ĐÃ TRẢ LỜI (không theo đúng/sai)
+function setGateProgress(done) {
+  const p = quiz.total ? done / quiz.total : 0;
   $('#r3dGate').style.transform = `translate(-50%, -84%) scale(${(0.55 + p * 1.05).toFixed(3)})`;
 }
 
@@ -434,40 +430,20 @@ function spawnApproachObstacle() {
   return ob;
 }
 
-// Phản ứng đường đua khi trả lời: đúng = drone đâm xuyên vật cản, sai = tông trúng
-function runnerFly(correct, gained = 0) {
+// Phản ứng đường đua khi trả lời: drone đâm xuyên vật cản — luôn như nhau, không tiết lộ đúng/sai
+function runnerFly() {
   const drone = $('#runnerDrone');
-  const world = $('#runnerWorld');
   drone.classList.remove('happy', 'crash');
-  world.classList.remove('shake');
   void drone.offsetWidth;
 
   const ob = spawnApproachObstacle();
   ob.addEventListener('animationend', () => {
-    if (correct) {
-      ob.classList.add('smash');
-      ob.addEventListener('animationend', () => ob.remove(), { once: true });
-      void drone.offsetWidth;
-      drone.classList.add('happy');
-      flashWorld(false);
-      spawnSparks();
-      spawnFloatScore(gained);
-      setGateProgress(quiz.correct);
-    } else {
-      ob.remove();
-      drone.classList.add('crash');
-      world.classList.add('shake');
-      flashWorld(true);
-    }
+    ob.classList.add('smash');
+    ob.addEventListener('animationend', () => ob.remove(), { once: true });
+    void drone.offsetWidth;
+    drone.classList.add('happy');
+    spawnSparks();
   }, { once: true });
-}
-
-function flashWorld(bad) {
-  const f = $('#r3dFlash');
-  f.classList.remove('on', 'bad');
-  if (bad) f.classList.add('bad');
-  void f.offsetWidth;
-  f.classList.add('on');
 }
 
 function spawnSparks() {
@@ -484,13 +460,6 @@ function spawnSparks() {
   }
 }
 
-function spawnFloatScore(gained) {
-  if (!gained) return;
-  const s = h('span', 'float-score', '+' + gained);
-  s.addEventListener('animationend', () => s.remove());
-  $('#runnerDrone').appendChild(s);
-}
-
 /* ----- Hiển thị câu hỏi (do máy chủ phát, đáp án theo thứ tự gốc) ----- */
 function renderQuestion(q) {
   quiz.question = q;
@@ -504,7 +473,7 @@ function renderQuestion(q) {
 
   $('#quizQuestionNo').textContent = `Câu ${q.index + 1}/${quiz.total}`;
   $('#quizMiniFill').style.width = (q.index / quiz.total * 100) + '%';
-  $('#quizScore').textContent = quiz.score;
+  setGateProgress(q.index);
   $('#quizQuestion').textContent = q.stem;
 
   const buttons = quiz.order.map((originalIndex, pos) => {
@@ -574,27 +543,22 @@ async function submitAnswer(choice, chosenBtn) {
   }
   stopTimer();
 
-  // Tô đúng/sai theo correctIndex của máy chủ (đổi về vị trí đang hiển thị)
-  const shownCorrect = quiz.order.indexOf(res.correctIndex);
-  buttons.forEach((btn, pos) => {
+  // KHÔNG lộ đúng/sai: chỉ giữ dấu ô đã chọn, mờ các ô khác rồi chuyển câu
+  buttons.forEach((btn) => {
     btn.classList.remove('pending');
-    if (pos === shownCorrect) btn.classList.add('correct');
-    else if (btn === chosenBtn) btn.classList.add('wrong');
-    else btn.classList.add('dim');
+    if (btn !== chosenBtn) btn.classList.add('dim');
   });
 
-  quiz.score = res.progress.score;
-  quiz.correct = res.progress.correctCount;
-  $('#quizScore').textContent = quiz.score;
   $('#quizMiniFill').style.width = (res.progress.index / quiz.total * 100) + '%';
+  setGateProgress(res.progress.index);
   if (res.finished) endPlay();
 
-  runnerFly(res.correct, res.gained);
+  runnerFly();
 
   setTimeout(() => {
     if (res.finished) showResult(res.result);
     else renderQuestion(res.question);
-  }, res.correct ? 750 : 1350);
+  }, res.finished ? 900 : 600);
 }
 
 async function recoverFromAnswerError(error, buttons, chosenBtn) {
@@ -616,35 +580,44 @@ async function recoverFromAnswerError(error, buttons, chosenBtn) {
   }, 2000);
 }
 
-/* ----- Kết quả (số liệu do máy chủ tính) ----- */
+/* ----- Kết quả: cổng chưa đóng thì KHÔNG hiện điểm (result = null); BTC chốt giờ mới công bố ----- */
 function showResult(result) {
   endPlay();
   $('#quizMiniFill').style.width = '100%';
-
-  $('#resultScore').textContent = result.score;
-  $('#resultCorrect').textContent = `${result.correctCount}/${result.total}`;
-  $('#resultTime').textContent = fmtDuration(result.durationMs);
   $('#resultName').textContent = quiz.session.name;
 
   const rv = $('#resultViolations');
   rv.hidden = !quiz.violations;
   $('#resultViolationsCount').textContent = quiz.violations;
 
+  const revealed = !!result;
+  $('#resultDetail').hidden = !revealed;
+  $('#resultPending').hidden = revealed;
+  showQuizScreen('quizResult');
+
   const note = $('#resultSaveNote');
   note.className = 'result-note ok';
-  note.textContent = '✅ Kết quả đã được ghi nhận vào bảng vàng chung!' +
-    (result.rank ? ` Hạng hiện tại của bạn: #${result.rank}.` : '');
 
-  // Vòng điểm animate (điểm tối đa lấy theo luật chơi của máy chủ)
-  const C = 326.7;
-  const maxScore = result.total * (game.pointsPerCorrect + game.speedBonusMax);
-  showQuizScreen('quizResult');
-  $('#resultRing').style.strokeDashoffset = C; // reset trước khi animate
-  requestAnimationFrame(() => {
-    $('#resultRing').style.strokeDashoffset = C * (1 - Math.min(1, result.score / maxScore));
-  });
+  if (revealed) {
+    $('#resultScore').textContent = result.score;
+    $('#resultCorrect').textContent = `${result.correctCount}/${result.total}`;
+    $('#resultTime').textContent = fmtDuration(result.durationMs);
+    note.textContent = '✅ Kết quả đã được công bố trên bảng vàng chung!' +
+      (result.rank ? ` Hạng của bạn: #${result.rank}.` : '');
 
-  celebrate(result.correctCount === result.total);
+    // Vòng điểm animate (điểm tối đa lấy theo luật chơi của máy chủ)
+    const C = 326.7;
+    const maxScore = result.total * (game.pointsPerCorrect + game.speedBonusMax);
+    $('#resultRing').style.strokeDashoffset = C; // reset trước khi animate
+    requestAnimationFrame(() => {
+      $('#resultRing').style.strokeDashoffset = C * (1 - Math.min(1, result.score / maxScore));
+    });
+    celebrate(result.correctCount === result.total);
+  } else {
+    $('#resultPendingTime').textContent = game && game.closesAt ? ` lúc ${fmtOpenTime(game.closesAt)}` : '';
+    note.textContent = '✅ Bài làm của bạn đã được ghi nhận. Chờ Ban Tổ chức công bố nhé!';
+    celebrate(false);
+  }
 }
 
 /* ----- Confetti ăn mừng khi drone về đích ----- */
@@ -682,10 +655,21 @@ function celebrate(perfect) {
 async function loadLeaderboard() {
   try {
     const data = await refreshGame();
-    renderLeaderboard(data.leaderboard);
     const players = $('#lbPlayers');
     players.hidden = false;
     players.textContent = `👥 ${data.stats.players} người đã tham gia • ${data.stats.finished} người hoàn thành`;
+
+    // Bảng vàng chỉ công bố khi cổng đóng (máy chủ cũng chỉ trả danh sách lúc đó)
+    const open = game.status === 'CLOSED';
+    $('#lbWait').hidden = open;
+    $('#podium').hidden = !open;
+    $('#lbCard').hidden = !open;
+    if (open) {
+      renderLeaderboard(data.leaderboard);
+    } else {
+      $('#lbWaitTime').textContent = game.closesAt ? ` (dự kiến lúc ${fmtOpenTime(game.closesAt)})` : '';
+      $('#lbBody').replaceChildren();
+    }
   } catch (error) {
     showToast(error.message, 'error');
   }
