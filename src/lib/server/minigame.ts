@@ -168,7 +168,8 @@ export function okJson(data: Record<string, unknown>) {
 }
 
 const GAME_SELECT = `SELECT g.id, g.code, g.title, g.status, g.seconds_per_question, g.points_per_correct,
-  g.speed_bonus_max, g.leaderboard_size, g.opens_at, g.closes_at, g.created_at, g.updated_at,
+  g.speed_bonus_max, g.leaderboard_size, g.opens_at, g.closes_at, g.qna_opens_at, g.qna_closes_at,
+  g.created_at, g.updated_at,
   (SELECT count(*)::int FROM minigame_questions q WHERE q.game_id = g.id) AS question_count,
   (SELECT count(*)::int FROM minigame_plays p WHERE p.game_id = g.id) AS play_count,
   (SELECT count(*)::int FROM minigame_plays p WHERE p.game_id = g.id AND p.status = 'FINISHED') AS finished_count
@@ -185,6 +186,8 @@ interface GameRow {
   leaderboard_size: number;
   opens_at: Date | null;
   closes_at: Date | null;
+  qna_opens_at: Date | null;
+  qna_closes_at: Date | null;
   created_at: Date;
   updated_at: Date;
   question_count: number;
@@ -207,6 +210,18 @@ export function effectiveState(game: ScheduledGame, nowMs: number): EffectiveSta
 
 /** Thời điểm → ISO (hoặc null) */
 const isoOrNull = (v: Date | string | null | undefined) => (v ? new Date(v).toISOString() : null);
+
+/** Trạng thái cửa nhận câu hỏi hỏi đáp (lịch riêng, null = luôn nhận) */
+export type QnaState = "UPCOMING" | "OPEN" | "ENDED";
+export function qnaStateOf(
+  opens: Date | string | null | undefined,
+  closes: Date | string | null | undefined,
+  nowMs: number,
+): QnaState {
+  if (opens && nowMs < new Date(opens).getTime()) return "UPCOMING";
+  if (closes && nowMs >= new Date(closes).getTime()) return "ENDED";
+  return "OPEN";
+}
 
 /** "HH:mm ngày dd/MM" theo giờ Việt Nam (cho thông báo chưa tới giờ mở) */
 function fmtVnOpenTime(v: Date | string): string {
@@ -233,7 +248,12 @@ async function loadPublicGame(db: Queryable, codeRaw: string): Promise<GameRow> 
 // ── Bảng vàng công khai (có cache bộ nhớ) ──
 
 interface BoardData {
-  game: { code: string; title: string; secondsPerQuestion: number; pointsPerCorrect: number; speedBonusMax: number; questionCount: number };
+  game: {
+    code: string; title: string; secondsPerQuestion: number; pointsPerCorrect: number;
+    speedBonusMax: number; questionCount: number;
+    /** Lịch cửa nhận câu hỏi hỏi đáp (cache giữ lịch, KHÔNG giữ trạng thái — tính lại lúc trả) */
+    qnaOpensAt: string | null; qnaClosesAt: string | null;
+  };
   /** Lịch gốc của game — cache giữ lịch chứ KHÔNG giữ trạng thái hiệu lực (tính lại mỗi lần trả) */
   schedule: ScheduledGame;
   stats: { players: number; finished: number };
@@ -281,6 +301,8 @@ async function buildBoard(codeRaw: string): Promise<BoardData | PublicActionErro
       pointsPerCorrect: game.points_per_correct,
       speedBonusMax: game.speed_bonus_max,
       questionCount: game.question_count,
+      qnaOpensAt: isoOrNull(game.qna_opens_at),
+      qnaClosesAt: isoOrNull(game.qna_closes_at),
     },
     schedule: { status: game.status, opens_at: game.opens_at, closes_at: game.closes_at },
     stats: { players: stats?.players ?? 0, finished: stats?.finished ?? 0 },
@@ -309,7 +331,13 @@ export async function getPublicBoard(codeRaw: string) {
     ...rest,
     // Bảng vàng chỉ công bố khi cổng đóng — trước đó trả rỗng để không ai xem trộm qua API
     leaderboard: status === "CLOSED" ? leaderboard : [],
-    game: { ...game, status, opensAt: isoOrNull(schedule.opens_at), closesAt: isoOrNull(schedule.closes_at) },
+    game: {
+      ...game,
+      status,
+      opensAt: isoOrNull(schedule.opens_at),
+      closesAt: isoOrNull(schedule.closes_at),
+      qnaStatus: qnaStateOf(game.qnaOpensAt, game.qnaClosesAt, nowMs),
+    },
     serverNow: new Date(nowMs).toISOString(),
   };
 }
@@ -561,12 +589,23 @@ export async function answerQuestion(codeRaw: string, body: Record<string, unkno
   });
 }
 
-/** POST hoi-dap — khách gửi câu hỏi cho Ban Tổ chức (game OPEN hoặc CLOSED) */
+/** POST hoi-dap — khách gửi câu hỏi cho Ban Tổ chức (trong lịch nhận câu hỏi nếu có đặt) */
 export async function submitQna(codeRaw: string, body: Record<string, unknown>, ip: string | null) {
   const name = line(body.name, "Họ tên", 2, NAME_MAX);
   const school = optionalText(cleanText(body.school), "Trường", SCHOOL_MAX) ?? "—";
   const content = block(body.content, "Nội dung câu hỏi", QNA_MIN, QNA_MAX);
   const game = await loadPublicGame(direct, codeRaw);
+  // Cửa nhận câu hỏi theo lịch riêng (qna_opens_at/qna_closes_at); không đặt lịch thì luôn nhận
+  const qna = qnaStateOf(game.qna_opens_at, game.qna_closes_at, Date.now());
+  if (qna === "UPCOMING") {
+    throw new PublicActionError(
+      `Chưa mở nhận câu hỏi — cửa nhận câu hỏi sẽ mở lúc ${fmtVnOpenTime(game.qna_opens_at as Date)}.`,
+      409,
+    );
+  }
+  if (qna === "ENDED") {
+    throw new PublicActionError("Đã hết thời gian nhận câu hỏi cho chương trình. Cảm ơn bạn đã quan tâm!", 409);
+  }
   enforceRate(`minigame-qna:ip:${ipRateKey(ip)}`, QNA_PER_IP, RATE_WINDOW_MS, "Bạn gửi câu hỏi quá nhiều lần.");
   enforceRate(`minigame-qna:game:${game.id}`, QNA_PER_GAME, RATE_WINDOW_MS, "Hệ thống đang nhận quá nhiều câu hỏi.");
   const verdict = ruleModerate(`${name}\n${content}`);
@@ -612,6 +651,9 @@ const gameDto = (g: GameRow) => ({
   leaderboardSize: g.leaderboard_size,
   opensAt: isoOrNull(g.opens_at),
   closesAt: isoOrNull(g.closes_at),
+  qnaOpensAt: isoOrNull(g.qna_opens_at),
+  qnaClosesAt: isoOrNull(g.qna_closes_at),
+  qnaStatus: qnaStateOf(g.qna_opens_at, g.qna_closes_at, Date.now()),
   effectiveStatus: effectiveState(g, Date.now()),
   questionCount: g.question_count,
   playCount: g.play_count,
@@ -751,9 +793,14 @@ async function saveGame(meta: AdminMeta, body: Record<string, unknown>) {
     leaderboardSize: intIn(body.leaderboardSize, "Số dòng bảng vàng", 1, 200),
     opensAt: optionalInstant(body.opensAt, "Giờ mở"),
     closesAt: optionalInstant(body.closesAt, "Giờ đóng"),
+    qnaOpensAt: optionalInstant(body.qnaOpensAt, "Giờ nhận câu hỏi"),
+    qnaClosesAt: optionalInstant(body.qnaClosesAt, "Giờ hết nhận câu hỏi"),
   };
   if (f.opensAt && f.closesAt && Date.parse(f.opensAt) >= Date.parse(f.closesAt)) {
     throw new PublicActionError("Giờ mở phải trước giờ đóng.");
+  }
+  if (f.qnaOpensAt && f.qnaClosesAt && Date.parse(f.qnaOpensAt) >= Date.parse(f.qnaClosesAt)) {
+    throw new PublicActionError("Giờ nhận câu hỏi phải trước giờ hết nhận câu hỏi.");
   }
   const id = body.id === undefined || body.id === null ? null : intIn(body.id, "Mã minigame", 1, Number.MAX_SAFE_INTEGER);
 
@@ -762,9 +809,9 @@ async function saveGame(meta: AdminMeta, body: Record<string, unknown>) {
       if (id === null) {
         const [row] = await rowsOf<{ id: string }>(
           client,
-          `INSERT INTO minigame_games (code, title, status, seconds_per_question, points_per_correct, speed_bonus_max, leaderboard_size, opens_at, closes_at, created_by_account_id)
-           VALUES ($1, $2, $3, $4, $5, $6, $7, $8::timestamptz, $9::timestamptz, $10) RETURNING id`,
-          [code, f.title, status, f.secondsPerQuestion, f.pointsPerCorrect, f.speedBonusMax, f.leaderboardSize, f.opensAt, f.closesAt, meta.session.accountId],
+          `INSERT INTO minigame_games (code, title, status, seconds_per_question, points_per_correct, speed_bonus_max, leaderboard_size, opens_at, closes_at, qna_opens_at, qna_closes_at, created_by_account_id)
+           VALUES ($1, $2, $3, $4, $5, $6, $7, $8::timestamptz, $9::timestamptz, $10::timestamptz, $11::timestamptz, $12) RETURNING id`,
+          [code, f.title, status, f.secondsPerQuestion, f.pointsPerCorrect, f.speedBonusMax, f.leaderboardSize, f.opensAt, f.closesAt, f.qnaOpensAt, f.qnaClosesAt, meta.session.accountId],
         );
         await audit(client, meta, "MINIGAME_GAME_CREATE", "minigame_games", Number(row.id), null, { code, ...f, status });
         return Number(row.id);
@@ -773,8 +820,9 @@ async function saveGame(meta: AdminMeta, body: Record<string, unknown>) {
       if (!old) throw new PublicActionError("Không tìm thấy minigame.", 404);
       await client.query(
         `UPDATE minigame_games SET code = $2, title = $3, status = $4, seconds_per_question = $5, points_per_correct = $6,
-           speed_bonus_max = $7, leaderboard_size = $8, opens_at = $9::timestamptz, closes_at = $10::timestamptz, updated_at = now() WHERE id = $1`,
-        [id, code, f.title, status, f.secondsPerQuestion, f.pointsPerCorrect, f.speedBonusMax, f.leaderboardSize, f.opensAt, f.closesAt],
+           speed_bonus_max = $7, leaderboard_size = $8, opens_at = $9::timestamptz, closes_at = $10::timestamptz,
+           qna_opens_at = $11::timestamptz, qna_closes_at = $12::timestamptz, updated_at = now() WHERE id = $1`,
+        [id, code, f.title, status, f.secondsPerQuestion, f.pointsPerCorrect, f.speedBonusMax, f.leaderboardSize, f.opensAt, f.closesAt, f.qnaOpensAt, f.qnaClosesAt],
       );
       await audit(client, meta, "MINIGAME_GAME_UPDATE", "minigame_games", id, gameDto(old), { code, ...f, status });
       return id;

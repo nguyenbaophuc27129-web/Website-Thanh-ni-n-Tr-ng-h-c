@@ -87,6 +87,7 @@ function setGameNote(message, blocked) {
 
 async function refreshGame() {
   gateFetchedAt = Date.now();
+  askFetchedAt = gateFetchedAt;
   const data = await Api.getGame();
   game = data.game; // status = trạng thái hiệu lực: UPCOMING | OPEN | CLOSED (máy chủ đã xét lịch)
   $$('[data-game]').forEach((el) => {
@@ -100,6 +101,7 @@ async function refreshGame() {
   );
   clockOffsetMs = Date.parse(data.serverNow) - Date.now() || 0;
   renderGate();
+  renderAskGate();
   return data;
 }
 
@@ -188,6 +190,68 @@ $('#gateBtn').addEventListener('click', () => {
 
 const ensureGame = async () => game || (await refreshGame()).game;
 
+/* ---------- Cửa nhận câu hỏi tọa đàm (lịch riêng do Ban Tổ chức đặt trên máy chủ) ---------- */
+const QNA_RETRY_MS = 3000;
+let askTimer = null;      // nhịp 1s đếm ngược cửa nhận câu hỏi
+let askFetchedAt = 0;     // lần gọi getGame gần nhất (giãn cách khi hỏi lại)
+
+// Hiện form hỏi đáp khi cửa mở; còn lại hiện thông báo + đếm ngược tới lúc mở
+function renderAskGate() {
+  const gate = $('#askGate');
+  if (!game) { gate.hidden = true; return; }
+  const state = game.qnaStatus || 'OPEN'; // UPCOMING | OPEN | ENDED (máy chủ tính theo lịch)
+  const open = state === 'OPEN';
+  gate.hidden = open;
+  $('#askForm').hidden = !open;
+  if (!open) $('#askSuccess').hidden = true;
+  clearInterval(askTimer);
+  askTimer = null;
+  const countdown = $('#askCountdown');
+  if (open) {
+    $('#askWindowInfo').hidden = !(game.qnaClosesAt);
+    $('#askWindowInfo').textContent = game.qnaClosesAt
+      ? `⏳ Cửa nhận câu hỏi đóng lúc ${fmtOpenTime(game.qnaClosesAt)} — hãy gửi sớm nhé!`
+      : '';
+    return;
+  }
+  $('#askWindowInfo').hidden = true;
+  if (state === 'UPCOMING') {
+    $('#askGateTitle').textContent = 'Chưa mở nhận câu hỏi';
+    $('#askGateMsg').textContent = game.qnaOpensAt
+      ? `Cửa nhận câu hỏi cho phần tọa đàm sẽ mở lúc ${fmtOpenTime(game.qnaOpensAt)}. Bạn quay lại sau nhé!`
+      : 'Cửa nhận câu hỏi chưa mở. Bạn quay lại sau nhé!';
+    countdown.hidden = !game.qnaOpensAt;
+    if (!countdown.hidden) {
+      tickAskCountdown();
+      askTimer = setInterval(tickAskCountdown, 1000);
+    }
+  } else {
+    $('#askGateTitle').textContent = 'Đã hết thời gian nhận câu hỏi';
+    $('#askGateMsg').textContent = `Cửa nhận câu hỏi đã đóng${game.qnaClosesAt ? ` lúc ${fmtOpenTime(game.qnaClosesAt)}` : ''}. Cảm ơn bạn đã quan tâm đến chương trình!`;
+    countdown.hidden = true;
+  }
+}
+
+function tickAskCountdown() {
+  const diff = Date.parse(game.qnaOpensAt) - (Date.now() + clockOffsetMs);
+  const el = $('#askCountdown');
+  if (diff <= 0) {
+    el.textContent = 'Đang mở...';
+    // Tới giờ mở -> hỏi lại để hiện form (có giãn cách, tránh dội máy chủ)
+    if (Date.now() - askFetchedAt >= QNA_RETRY_MS) {
+      askFetchedAt = Date.now();
+      refreshGame().catch(() => {});
+    }
+    return;
+  }
+  const pad = (n) => String(n).padStart(2, '0');
+  const d = Math.floor(diff / 86400000);
+  const hh = Math.floor(diff / 3600000) % 24;
+  const mm = Math.floor(diff / 60000) % 60;
+  const ss = Math.floor(diff / 1000) % 60;
+  el.textContent = (d > 0 ? d + ' ngày ' : '') + [hh, mm, ss].map(pad).join(':');
+}
+
 /* ---------- Điều hướng giữa các trang (hash router) ---------- */
 const VIEWS = ['home', 'minigame', 'leaderboard', 'ask'];
 
@@ -211,6 +275,7 @@ function navigate() {
 
   if (game) renderGate(); // cổng phụ thuộc trang đang xem (bảng vàng thì không che)
   if (view === 'leaderboard') loadLeaderboard();
+  if (view === 'ask') renderAskGate();
 }
 
 $('#navToggle').addEventListener('click', () => {

@@ -345,7 +345,17 @@
         <span class="kicker">💬 Tọa đàm, giao lưu</span>
         <h1><span class="gradient-text">Từ ý tưởng</span> đến bầu trời</h1>
         <p>Gửi câu hỏi cho các diễn giả về học tập, nghiên cứu, khởi nghiệp và cơ hội nghề nghiệp trong lĩnh vực UAV. Câu hỏi hay nhất sẽ được chọn trao tặng ngay tại Workshop!</p>
+        <p class="lb-players" id="askWindowInfo" hidden></p>
       </div>
+
+      <!-- Cửa nhận câu hỏi theo lịch Ban Tổ chức đặt: chưa mở / đã hết -->
+      <div class="card lb-wait reveal" id="askGate" hidden>
+        <div class="lb-wait-icon">✉️</div>
+        <h2 id="askGateTitle">Chưa mở nhận câu hỏi</h2>
+        <p id="askGateMsg"></p>
+        <div class="gate-countdown" id="askCountdown" hidden>—:—:—</div>
+      </div>
+
       <form class="card form reveal" id="askForm" novalidate>
         <div class="field">
           <label for="askName">Họ và tên <i>*</i></label>

@@ -36,6 +36,7 @@ interface Game {
   id: number; code: string; title: string; status: GameStatus;
   secondsPerQuestion: number; pointsPerCorrect: number; speedBonusMax: number; leaderboardSize: number;
   opensAt: string | null; closesAt: string | null; effectiveStatus: EffectiveStatus;
+  qnaOpensAt: string | null; qnaClosesAt: string | null; qnaStatus: "UPCOMING" | "OPEN" | "ENDED";
   questionCount: number; playCount: number; finishedCount: number;
 }
 interface Question { id: number; gameId: number; position: number; stem: string; options: string[]; correctIndex: number }
@@ -85,14 +86,15 @@ async function call<T extends object>(url: string, init?: RequestInit): Promise<
 const post = <T extends object>(body: Record<string, unknown>) =>
   call<T>(API, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
 
-interface GameForm { id: number | null; code: string; title: string; status: GameStatus; secondsPerQuestion: string; pointsPerCorrect: string; speedBonusMax: string; leaderboardSize: string; opensAt: string; closesAt: string }
-const EMPTY_GAME: GameForm = { id: null, code: "", title: "", status: "DRAFT", secondsPerQuestion: "20", pointsPerCorrect: "100", speedBonusMax: "50", leaderboardSize: "20", opensAt: "", closesAt: "" };
+interface GameForm { id: number | null; code: string; title: string; status: GameStatus; secondsPerQuestion: string; pointsPerCorrect: string; speedBonusMax: string; leaderboardSize: string; opensAt: string; closesAt: string; qnaOpensAt: string; qnaClosesAt: string }
+const EMPTY_GAME: GameForm = { id: null, code: "", title: "", status: "DRAFT", secondsPerQuestion: "20", pointsPerCorrect: "100", speedBonusMax: "50", leaderboardSize: "20", opensAt: "", closesAt: "", qnaOpensAt: "", qnaClosesAt: "" };
 
 const gameToForm = (g: Game): GameForm => ({
   id: g.id, code: g.code, title: g.title, status: g.status,
   secondsPerQuestion: String(g.secondsPerQuestion), pointsPerCorrect: String(g.pointsPerCorrect),
   speedBonusMax: String(g.speedBonusMax), leaderboardSize: String(g.leaderboardSize),
   opensAt: isoToVnInput(g.opensAt), closesAt: isoToVnInput(g.closesAt),
+  qnaOpensAt: isoToVnInput(g.qnaOpensAt), qnaClosesAt: isoToVnInput(g.qnaClosesAt),
 });
 
 interface QuestionForm { id: number | null; stem: string; options: string[]; correctIndex: number; position: string }
@@ -177,6 +179,7 @@ export default function QuanTriMinigamePage() {
         secondsPerQuestion: f.secondsPerQuestion, pointsPerCorrect: f.pointsPerCorrect,
         speedBonusMax: f.speedBonusMax, leaderboardSize: f.leaderboardSize,
         opensAt: vnInputToIso(f.opensAt), closesAt: vnInputToIso(f.closesAt),
+        qnaOpensAt: vnInputToIso(f.qnaOpensAt), qnaClosesAt: vnInputToIso(f.qnaClosesAt),
       },
       f.id ? "Đã lưu cài đặt minigame." : "Đã tạo minigame.",
       f.id ? undefined : f.code.trim().toLowerCase(),
@@ -278,7 +281,7 @@ export default function QuanTriMinigamePage() {
           <Card>
             <CardHeader
               title={<span className="flex items-center gap-2">{game.title} <Badge tone={EFFECTIVE_TONE[game.effectiveStatus]}>{EFFECTIVE_LABEL[game.effectiveStatus]}</Badge></span>}
-              subtitle={`Mã ${game.code} · ${game.secondsPerQuestion}s/câu · ${game.pointsPerCorrect} điểm/câu đúng + thưởng tốc độ tối đa ${game.speedBonusMax} · bảng vàng ${game.leaderboardSize} dòng${game.opensAt ? ` · mở ${fmtVn(game.opensAt)}` : ""}${game.closesAt ? ` · đóng ${fmtVn(game.closesAt)}` : ""}`}
+              subtitle={`Mã ${game.code} · ${game.secondsPerQuestion}s/câu · ${game.pointsPerCorrect} điểm/câu đúng + thưởng tốc độ tối đa ${game.speedBonusMax} · bảng vàng ${game.leaderboardSize} dòng${game.opensAt ? ` · mở ${fmtVn(game.opensAt)}` : ""}${game.closesAt ? ` · đóng ${fmtVn(game.closesAt)}` : ""}${game.qnaOpensAt ? ` · nhận câu hỏi từ ${fmtVn(game.qnaOpensAt)}` : ""}${game.qnaClosesAt ? ` đến ${fmtVn(game.qnaClosesAt)}` : ""}`}
               action={
                 <div className="flex gap-2">
                   <Button size="sm" variant="secondary" disabled={busy} onClick={() => setGameForm(gameToForm(game))}><Settings2 className="h-3.5 w-3.5" /> Cài đặt</Button>
@@ -437,6 +440,14 @@ export default function QuanTriMinigamePage() {
               </Field>
               <Field label="Đóng lúc (giờ Việt Nam)" hint="Để trống = không tự đóng; quá giờ này trang công khai báo “đã kết thúc”.">
                 <Input type="datetime-local" value={gameForm.closesAt} onChange={(e) => setGameForm({ ...gameForm, closesAt: e.target.value })} />
+              </Field>
+            </div>
+            <div className="grid grid-cols-2 gap-3">
+              <Field label="Nhận câu hỏi từ (giờ Việt Nam)" hint="Lịch cửa gửi câu hỏi tọa đàm trên trang minigame, chạy riêng với lịch chơi. Để trống = luôn nhận.">
+                <Input type="datetime-local" value={gameForm.qnaOpensAt} onChange={(e) => setGameForm({ ...gameForm, qnaOpensAt: e.target.value })} />
+              </Field>
+              <Field label="Hết nhận câu hỏi (giờ Việt Nam)" hint="Quá giờ này trang công khai chặn gửi câu hỏi mới (đã gửi thì vẫn giữ).">
+                <Input type="datetime-local" value={gameForm.qnaClosesAt} onChange={(e) => setGameForm({ ...gameForm, qnaClosesAt: e.target.value })} />
               </Field>
             </div>
             <div className="grid grid-cols-2 gap-3">
