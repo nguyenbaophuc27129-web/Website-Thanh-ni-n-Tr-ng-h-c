@@ -19,7 +19,7 @@ import {
   Layers,
   CheckCircle2,
 } from "lucide-react";
-import { RedWaxSeal, useCountUp } from "./dong-son";
+import { useCountUp } from "./dong-son";
 import { HS3T_SUB_CRITERIA } from "@/lib/hs3t-evaluate";
 import { cn } from "@/lib/utils";
 
@@ -277,7 +277,7 @@ export function BentoGrid({ cd, stats, giftNote, year = 2026 }: BentoGridProps) 
 
               <blockquote className="mt-5 font-serif-display text-lg italic leading-relaxed text-[#3D1A0E] sm:text-xl">
                 &ldquo;Mỗi câu chuyện được kể ra là một khó khăn đã vượt qua. Mỗi phiếu bình chọn là một lời động viên
-                thiêng liêng gửi tới các bạn — thắp sáng ngọn lửa cống hiến của thế hệ trẻ trong kỷ nguyên vươn mình của
+                gửi tới các bạn — thắp sáng ngọn lửa cống hiến của thế hệ trẻ trong kỷ nguyên vươn mình của
                 dân tộc.&rdquo;
               </blockquote>
             </div>
@@ -292,7 +292,9 @@ export function BentoGrid({ cd, stats, giftNote, year = 2026 }: BentoGridProps) 
                 </p>
               </div>
 
-              <RedWaxSeal />
+              {/* Logo chương trình Thanh niên Trường học thay con dấu son (góp ý 01/12/2026) */}
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <img src="/logo-tnth-03.png" alt="Logo Thanh niên Trường học" className="h-12 w-auto sm:h-14" loading="lazy" />
             </div>
           </div>
         </div>

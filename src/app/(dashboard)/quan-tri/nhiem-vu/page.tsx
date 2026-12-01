@@ -2,13 +2,14 @@
 
 import { useMemo, useState } from "react";
 import Link from "next/link";
-import { CalendarClock, CheckCircle2, ClipboardList, PlayCircle } from "lucide-react";
+import { CalendarClock, CheckCircle2, ClipboardList, PlayCircle, Trash2 } from "lucide-react";
 import { useStore } from "@/lib/store-context";
 import { useAuth } from "@/lib/auth-context";
 import { useToast } from "@/lib/toast-context";
 import { Card, CardBody, CardHeader } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Tabs } from "@/components/ui/tabs";
+import { Modal } from "@/components/ui/modal";
 import { TableWrap, THead, Th, Tr, Td, EmptyRow } from "@/components/ui/table";
 import { TaskTree } from "@/components/dashboard/task-tree";
 import { ProgressStatusBadge, ConfirmStatusBadge, DeadlineBadge } from "@/components/dashboard/status-badge";
@@ -21,6 +22,8 @@ export default function NhiemVuPage() {
   const { toast } = useToast();
   const [tab, setTab] = useState<"criterias" | "mine">("criterias");
   const [selectedSetId, setSelectedSetId] = useState<number | null>(null);
+  // Thu hồi phân bổ do chính đơn vị mình giao (góp ý meet 28/11: phân công thử nghiệm cũ cần xóa để gỡ badge kẹt)
+  const [confirmRevokeId, setConfirmRevokeId] = useState<number | null>(null);
 
   const scope = useMemo(() => (session ? store.scopeIds(session) : []), [session, store]);
   const activeSet = store.activeCriteriaSet();
@@ -180,6 +183,16 @@ export default function NhiemVuPage() {
                                   <CheckCircle2 className="h-3.5 w-3.5" /> Xác nhận
                                 </Button>
                               ) : null}
+                              {session && Number(a.assignedByOrgUnitId) === Number(session.orgUnitId) ? (
+                                <Button
+                                  size="sm"
+                                  variant="secondary"
+                                  className="text-red-600 hover:border-red-300 hover:bg-red-50"
+                                  onClick={() => setConfirmRevokeId(a.id)}
+                                >
+                                  <Trash2 className="h-3.5 w-3.5" /> Thu hồi
+                                </Button>
+                              ) : null}
                               <Link
                                 href={`/quan-tri/nhiem-vu/phan-cong/${a.id}`}
                                 className="text-xs font-medium text-doan-600 hover:underline"
@@ -262,6 +275,36 @@ export default function NhiemVuPage() {
           </CardBody>
         </Card>
       )}
+
+      {/* Modal xác nhận thu hồi phân bổ (chỉ đơn vị trực tiếp giao mới thấy nút) */}
+      <Modal
+        open={confirmRevokeId !== null}
+        onClose={() => setConfirmRevokeId(null)}
+        title="Thu hồi phân bổ"
+        footer={
+          <>
+            <Button variant="secondary" onClick={() => setConfirmRevokeId(null)}>
+              Hủy
+            </Button>
+            <Button
+              variant="danger"
+              onClick={() => {
+                if (!session || confirmRevokeId === null) return;
+                store.revokeAssignment(session, confirmRevokeId);
+                setConfirmRevokeId(null);
+                toast("Đã thu hồi phân bổ — xóa khỏi hệ thống.", "success");
+              }}
+            >
+              Xác nhận thu hồi
+            </Button>
+          </>
+        }
+      >
+        <p className="text-sm text-stone-600">
+          Thu hồi sẽ XÓA lượt phân bổ này cùng toàn bộ chỉ tiêu, kết quả báo cáo và kiểm định liên quan khỏi hệ
+          thống. Thao tác không thể hoàn tác.
+        </p>
+      </Modal>
     </div>
   );
 }

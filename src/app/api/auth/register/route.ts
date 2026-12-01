@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { dbEnabled, query } from "@/lib/db";
 import { hashPassword } from "@/lib/server/auth";
+import { awardApprovedStoryPoints } from "@/lib/server/binh-chon";
 import { verifyGoogleCredential } from "@/lib/server/google-verify";
 
 export const runtime = "nodejs";
@@ -90,6 +91,8 @@ export async function POST(request: NextRequest) {
     const googleUser = credential ? await verifyGoogleCredential(credential) : null;
     if (googleUser && googleUser.email === email) {
       await linkGmailSubmissions(newAccountId, email);
+      // Cộng bù điểm đóng góp cho bài dự thi HS3T đã duyệt vừa liên kết về tài khoản (01/12/2026)
+      await awardApprovedStoryPoints(newAccountId);
     }
     return NextResponse.json({ ok: true, accountId: newAccountId });
   } catch (err) {

@@ -124,7 +124,26 @@ export default function QuanTriBinhChonPage() {
     } else {
       toast("Đã duyệt và công khai bài dự thi.", "success");
     }
-    notify(s, action === "approve", reason);
+    // Thông báo cho chủ bài do MÁY CHỦ gửi (kèm cộng điểm đóng góp) — đã lo trong PATCH,
+    // không notify qua store nữa để tránh trùng thông báo (01/12/2026)
+    void load();
+  };
+
+  /** Sửa chức vụ Đoàn - Hội / Ban cán sự của gương (góp ý 01/12/2026 — bấm vào badge chức vụ) */
+  const [positionEdit, setPositionEdit] = useState<{ id: number; studentName: string; value: string } | null>(null);
+  const [positionSaving, setPositionSaving] = useState(false);
+  const savePosition = async () => {
+    if (!positionEdit) return;
+    setPositionSaving(true);
+    const res = await adminPatch({ action: "position", id: positionEdit.id, position: positionEdit.value });
+    setPositionSaving(false);
+    if (!res.ok) {
+      toast(res.error ?? "Không lưu được chức vụ.", "warning");
+      return;
+    }
+    toast("Đã cập nhật chức vụ của gương.", "success");
+    setPositionEdit(null);
+    void load();
   };
 
   /** Xóa vĩnh viễn bài (hủy đăng bài) — mở chỗ cho học sinh đăng lại; phiếu bị xoá theo */
@@ -439,7 +458,16 @@ export default function QuanTriBinhChonPage() {
                   <div className="min-w-0 flex-1">
                     <div className="flex flex-wrap items-center gap-2">
                       <p className="font-semibold text-stone-900">{s.studentName}</p>
-                      {s.position ? <Badge tone="orange">{s.position}</Badge> : null}
+                      <button
+                        type="button"
+                        title={s.position ? "Bấm để sửa chức vụ" : "Thêm chức vụ"}
+                        onClick={() => setPositionEdit({ id: s.id, studentName: s.studentName, value: s.position ?? "" })}
+                        className="shrink-0"
+                      >
+                        <Badge tone="orange" className="cursor-pointer hover:opacity-80">
+                          {s.position ?? "+ chức vụ"}
+                        </Badge>
+                      </button>
                       {s.className ? <Badge tone="blue">Lớp {s.className}</Badge> : null}
                       <Badge tone="purple">{HONOR_LEVEL_SHORT[s.honorLevel ?? "TRUONG"]}</Badge>
                       {/* Badge AI */}
@@ -696,6 +724,34 @@ export default function QuanTriBinhChonPage() {
       >
         <Field label="Lý do (gửi tới học sinh)" required hint="Tối thiểu 3 ký tự. Phiếu bình chọn của bài sẽ bị xoá.">
           <Textarea value={rejectReason} onChange={(e) => setRejectReason(e.target.value)} className="min-h-24" placeholder="Ví dụ: ảnh chưa đúng quy cách khung 3:4…" />
+        </Field>
+      </Modal>
+
+      {/* ═══ Sửa chức vụ của gương (bấm badge chức vụ) ═══ */}
+      <Modal
+        open={!!positionEdit}
+        onClose={() => setPositionEdit(null)}
+        title="Sửa chức vụ của gương"
+        footer={
+          <>
+            <Button variant="secondary" onClick={() => setPositionEdit(null)}>Hủy</Button>
+            <Button onClick={savePosition} disabled={positionSaving}>
+              {positionSaving ? <Loader2 className="h-4 w-4 animate-spin" /> : <Check className="h-4 w-4" />} Lưu chức vụ
+            </Button>
+          </>
+        }
+      >
+        <Field
+          label={`Chức vụ của ${positionEdit?.studentName ?? ""}`}
+          hint="Chức vụ Đoàn - Hội / Ban cán sự, tối đa 120 ký tự. Để trống nếu không có."
+        >
+          <Input
+            value={positionEdit?.value ?? ""}
+            onChange={(e) => setPositionEdit((p) => (p ? { ...p, value: e.target.value } : p))}
+            maxLength={120}
+            placeholder="Ví dụ: Bí thư Chi đoàn lớp 12A"
+            autoFocus
+          />
         </Field>
       </Modal>
     </div>

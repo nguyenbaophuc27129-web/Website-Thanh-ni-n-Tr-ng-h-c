@@ -83,6 +83,10 @@ export const ROUTE_PERMS: Record<string, string[]> = {
   "/quan-tri/he-thong/cai-dat": ["system.settings"],
 };
 
+/** Route CHỈ Trung ương Đoàn được vào — ẩn/chan hẳn với tỉnh trở xuống
+ *  (chỉ đạo 01/12/2026: "Bình chọn HS3T" không xuất hiện trong dashboard các tài khoản tỉnh cấp dưới) */
+export const ROUTE_TW_ONLY: string[] = ["/quan-tri/binh-chon-hs3t"];
+
 export function DashboardShell({ children }: { children: ReactNode }) {
   const { session, ready, logout } = useAuth();
   const store = useStore();
@@ -129,8 +133,12 @@ export function DashboardShell({ children }: { children: ReactNode }) {
     );
   }
 
-  // Đoàn viên không vào khu quản trị — chỉ tương tác diễn đàn công khai
-  if (session.role === "DOAN_VIEN") {
+  // Đoàn viên không vào khu quản trị — TRỪ khi được cấp quyền riêng (CTV chuyên mục...)
+  // có quyền vượt mặc định của Đoàn viên (chỉ forum.interact) — góp ý meet 28/11: CTV cần khu vực làm việc
+  const dvHasWorkArea =
+    session.role === "DOAN_VIEN" &&
+    effectivePermissions(session).some((code) => code !== "forum.interact");
+  if (session.role === "DOAN_VIEN" && !dvHasWorkArea) {
     return (
       <div className="flex min-h-screen items-center justify-center bg-slate-50 px-5">
         <div className="w-full max-w-md rounded-3xl bg-white p-9 text-center shadow-[0_24px_80px_rgb(15,23,42,0.10)]">
@@ -172,6 +180,8 @@ export function DashboardShell({ children }: { children: ReactNode }) {
 
   const isItemAllowed = (href: string) => {
     if (isSuperAdmin) return true;
+    // Mục chỉ dành cho Trung ương Đoàn — tỉnh trở xuống không hiện
+    if (ROUTE_TW_ONLY.includes(href) && session.role !== "QUAN_TRI_TW") return false;
     const req = ROUTE_PERMS[href];
     if (!req || req.length === 0) return true;
     return req.some((code) => hasPerm(perms, code));
@@ -180,6 +190,10 @@ export function DashboardShell({ children }: { children: ReactNode }) {
   const isPathAllowed = (path: string): boolean => {
     if (isSuperAdmin) return true;
     if (path === "/quan-tri" || path.startsWith("/quan-tri/thong-bao")) return true;
+    // Route chỉ TW — chặn cả gõ tay URL
+    if (ROUTE_TW_ONLY.some((r) => path === r || path.startsWith(`${r}/`)) && session.role !== "QUAN_TRI_TW") {
+      return false;
+    }
     for (const [routeHref, req] of Object.entries(ROUTE_PERMS)) {
       if (path === routeHref || path.startsWith(`${routeHref}/`)) {
         if (!req || req.length === 0) return true;
@@ -308,7 +322,9 @@ export function DashboardShell({ children }: { children: ReactNode }) {
   groups.push({ title: "Văn bản & thông báo", items: docItems });
 
   const fbResItems: NavItem[] = [];
-  if (role === "QUAN_TRI_TW" || role === "QUAN_TRI_TINH" || role === "QUAN_TRI_CAP3") {
+  // Phản ánh/khiếu nại: chỉ TW + cấp cơ sở xử lý trong cây — TỈNH KHÔNG xem (chỉ đạo 01/12/2026, kỹ thuật chặt):
+  // quyền feedback.* đã bỏ khỏi ROLE_PERMISSIONS[QUAN_TRI_TINH] → store đọc server-side cũng tự lọc
+  if (role === "QUAN_TRI_TW" || role === "QUAN_TRI_CAP3") {
     fbResItems.push({ href: "/quan-tri/phan-anh", label: "Phản ánh", icon: LifeBuoy });
   }
   fbResItems.push({ href: "/quan-tri/tai-nguyen", label: "Tài nguyên", icon: FolderOpen });

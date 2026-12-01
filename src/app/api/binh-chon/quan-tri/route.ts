@@ -4,6 +4,7 @@ import { SESSION_COOKIE, sessionFromToken } from "@/lib/server/auth";
 import { effectivePermissions, hasPerm } from "@/lib/permissions";
 import {
   adminScopePaths,
+  awardApprovedStoryPoints,
   getActiveCampaign,
   isAdminSession,
   scopeClause,
@@ -15,6 +16,33 @@ import {
   type AdminScope,
 } from "@/lib/server/binh-chon";
 import type { SessionDto } from "@/lib/server/auth";
+
+/** Thông báo duyệt/từ chối bài dự thi cho chủ bài (không chặn thao tác nếu lỗi gửi thông báo) */
+async function notifyStoryOwner(
+  accountId: number,
+  storyId: number,
+  studentName: string,
+  approved: boolean,
+  reason: string
+): Promise<void> {
+  await query(
+    `INSERT INTO notifications (recipient_account_id, notification_type, title, message, ref_type, ref_id, link_url)
+     VALUES ($1, $2, $3, $4, 'HS3T_STORY', $5, '/binh-chon-hs3t')`,
+    [
+      accountId,
+      approved ? "CONTRIBUTION_APPROVED" : "CONTRIBUTION_REJECTED",
+      approved
+        ? "Bài dự thi bình chọn HS3T đã được duyệt"
+        : "Bài dự thi bình chọn HS3T chưa được duyệt",
+      approved
+        ? `Bài dự thi của ${studentName} đã được Ban Tổ chức duyệt và hiển thị trên cổng bình chọn.`
+        : `Bài dự thi của ${studentName} chưa được duyệt đăng. Lý do: ${reason}`,
+      storyId,
+    ]
+  ).catch((err) => {
+    console.warn("[TNTH][BINH-CHON] Không gửi được thông báo:", err instanceof Error ? err.message : err);
+  });
+}
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -208,7 +236,7 @@ export async function PATCH(request: NextRequest) {
   if (!admin) return NextResponse.json({ ok: false, error: "KHÔNG CÓ QUYỀN" }, { status: 403 });
 
   const body = (await request.json().catch(() => null)) as
-    | { action?: string; id?: number; reason?: string; honorLevel?: string; kind?: "HS3T" | "DOAN_TRUONG"; title?: string; startsAt?: string; endsAt?: string; status?: string; giftNote?: string }
+    | { action?: string; id?: number; reason?: string; honorLevel?: string; kind?: "HS3T" | "DOAN_TRUONG"; title?: string; startsAt?: string; endsAt?: string; status?: string; giftNote?: string; position?: string }
     | null;
   const kind = body?.kind === "DOAN_TRUONG" ? "DOAN_TRUONG" : "HS3T";
   const campaign = await getActiveCampaign(kind);
@@ -279,6 +307,16 @@ export async function PATCH(request: NextRequest) {
       }
       params.push(id);
       await query(`UPDATE hs3t_stories SET ${sets.join(", ")} WHERE id = $${params.length}`, params);
+      // Cộng điểm đóng góp + thông báo cho chủ bài nếu bài gắn tài khoản (gửi bằng Gmail chưa
+      // đăng ký thì cộng bù tự động khi chủ bài đăng ký/vào cổng bình chọn — góp ý 01/12/2026)
+      const ownerId = await query<{ account_id: number | null; student_name: string }>(
+        "SELECT account_id, student_name FROM hs3t_stories WHERE id = $1 LIMIT 1",
+        [id]
+      );
+      if (ownerId[0]?.account_id) {
+        await notifyStoryOwner(Number(ownerId[0].account_id), id, ownerId[0].student_name, true, "");
+        await awardApprovedStoryPoints(Number(ownerId[0].account_id));
+      }
       return NextResponse.json({ ok: true });
     }
 
@@ -294,6 +332,14 @@ export async function PATCH(request: NextRequest) {
         [reason, id]
       );
     });
+    // Thông báo cho chủ bài bị từ chối (nếu bài gắn tài khoản)
+    const ownerRow = await query<{ account_id: number | null; student_name: string }>(
+      "SELECT account_id, student_name FROM hs3t_stories WHERE id = $1 LIMIT 1",
+      [id]
+    );
+    if (ownerRow[0]?.account_id) {
+      await notifyStoryOwner(Number(ownerRow[0].account_id), id, ownerRow[0].student_name, false, reason);
+    }
     return NextResponse.json({ ok: true });
   }
 
@@ -395,6 +441,31 @@ export async function PATCH(request: NextRequest) {
     if (sets.length === 0) return NextResponse.json({ ok: true });
     params.push(campaign.id);
     await query(`UPDATE vote_campaigns SET ${sets.join(", ")}, updated_at = now() WHERE id = $${params.length}`, params);
+    return NextResponse.json({ ok: true });
+  }
+
+  // ═══ Sửa chức vụ Đoàn - Hội / Ban cán sự của gương (student_position) — góp ý 01/12/2026 ═══
+  if (body?.action === "position") {
+    if (kind !== "HS3T") return NextResponse.json({ ok: false, error: "Chỉ áp dụng cho bình chọn HS3T." }, { status: 400 });
+    if (!admin.canReview) return NextResponse.json({ ok: false, error: "Bạn không có quyền sửa bài." }, { status: 403 });
+    const id = Number(body.id);
+    if (!Number.isInteger(id)) return NextResponse.json({ ok: false, error: "Thiếu mã bài." }, { status: 400 });
+    const position = (body.position ?? "").trim();
+    if (position.length > 120) {
+      return NextResponse.json({ ok: false, error: "Chức vụ tối đa 120 ký tự." }, { status: 400 });
+    }
+
+    const rows = await query<{ path: string | null }>(
+      `SELECT school.path FROM hs3t_stories s LEFT JOIN org_units school ON school.id = s.school_org_unit_id WHERE s.id = $1 LIMIT 1`,
+      [id]
+    );
+    const row = rows[0];
+    if (!row) return NextResponse.json({ ok: false, error: "Bài không tồn tại." }, { status: 404 });
+    if (!admin.scope.all && !(row.path ?? "").startsWith(admin.scope.pathPrefix ?? "\u0000")) {
+      return NextResponse.json({ ok: false, error: "Bài này ngoài phạm vi đơn vị của bạn." }, { status: 403 });
+    }
+
+    await query(`UPDATE hs3t_stories SET student_position = $1, updated_at = now() WHERE id = $2`, [position || null, id]);
     return NextResponse.json({ ok: true });
   }
 

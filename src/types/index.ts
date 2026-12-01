@@ -49,10 +49,11 @@ export interface Permission {
 /** role_permissions: ma trận phân quyền demo */
 export const ROLE_PERMISSIONS: Record<string, string[]> = {
   QUAN_TRI_TW: ["*"],
+  // Tỉnh: KHÔNG quyền feedback.* (khiếu nại/phản ánh — chỉ TW + cấp cơ sở xem, chỉ đạo 01/12/2026)
   QUAN_TRI_TINH: [
     "activity.view", "activity.review", "task.assign", "task.review",
     "score.manage", "report.manage", "ranking.manage", "document.issue",
-    "feedback.manage", "resource.manage", "system.orgtree.view", "system.account.manage",
+    "resource.manage", "system.orgtree.view", "system.account.manage",
     "hs3t.view", "hs3t.review", "project.manage",
   ],
   QUAN_TRI_CAP3: [

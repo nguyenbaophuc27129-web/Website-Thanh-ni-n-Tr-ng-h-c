@@ -4,7 +4,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 import {
-  UserCircle, LogIn, LogOut, Coins, FileEdit, FolderUp, HeartHandshake, Award, ArrowRight, MessageSquareQuote, MessagesSquare, CheckCircle2,
+  UserCircle, LogIn, LogOut, Coins, FileEdit, FolderUp, HeartHandshake, Award, ArrowRight, MessageSquareQuote, MessagesSquare, CheckCircle2, Pencil, Loader2,
 } from "lucide-react";
 import { useAuth } from "@/lib/auth-context";
 import { useStore } from "@/lib/store-context";
@@ -12,6 +12,9 @@ import { useToast } from "@/lib/toast-context";
 import { callPublicApi } from "@/lib/public-api-client";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardHeader, CardBody } from "@/components/ui/card";
+import { Modal } from "@/components/ui/modal";
+import { Field, Input } from "@/components/ui/input";
+import { Button } from "@/components/ui/button";
 import { CountUp } from "@/components/public/reveal";
 import { formatDate, relTime } from "@/lib/utils";
 import { CONTRIBUTION_POINTS } from "@/types";
@@ -19,6 +22,18 @@ import type { ContributionKind, Feedback } from "@/types";
 
 /** Phản ánh của tôi — tóm tắt do GET /api/phan-anh trả (không nằm trong store của đoàn viên) */
 type MyFeedback = Pick<Feedback, "id" | "trackingCode" | "title" | "status" | "submittedAt">;
+
+/** Yêu cầu sửa thông tin chờ đơn vị xác nhận — do GET /api/ho-so/yeu-cau?mine=1 trả */
+type ChangeRequest = {
+  id: number;
+  kind: "INFO" | "UNIT";
+  status: "PENDING" | "APPROVED" | "REJECTED";
+  newContactPosition: string;
+  newOrgUnitName: string;
+  currentOrgUnitName: string;
+  rejectReason: string;
+  createdAt: string;
+};
 
 const KIND_META: Record<ContributionKind, { label: string; icon: typeof FileEdit; tone: string }> = {
   POST: { label: "Bài viết", icon: FileEdit, tone: "bg-sky-50 text-sky-600" },
@@ -28,7 +43,7 @@ const KIND_META: Record<ContributionKind, { label: string; icon: typeof FileEdit
 };
 
 export default function TaiKhoanPage() {
-  const { session, logout } = useAuth();
+  const { session, logout, refreshSession } = useAuth();
   const router = useRouter();
   const store = useStore();
   const { toast } = useToast();
@@ -46,6 +61,120 @@ export default function TaiKhoanPage() {
       alive = false;
     };
   }, [accountId]);
+
+  // ===== Sửa thông tin cá nhân qua xác nhận đơn vị (góp ý 01/12/2026) =====
+  const [editOpen, setEditOpen] = useState(false);
+  const [myRequests, setMyRequests] = useState<ChangeRequest[]>([]);
+  const [editName, setEditName] = useState("");
+  const [editClass, setEditClass] = useState("");
+  const [editPosition, setEditPosition] = useState("");
+  const [editUnitId, setEditUnitId] = useState<number | "">("");
+  const [schools, setSchools] = useState<{ id: number; name: string }[]>([]);
+  const [savingBasic, setSavingBasic] = useState(false);
+  const [sendingInfo, setSendingInfo] = useState(false);
+  const [sendingUnit, setSendingUnit] = useState(false);
+
+  const pendingCount = myRequests.filter((r) => r.status === "PENDING").length;
+
+  const loadMyRequests = () => {
+    if (!accountId) return;
+    void fetch("/api/ho-so/yeu-cau?mine=1")
+      .then((r) => r.json())
+      .then((d) => {
+        if (d?.ok && Array.isArray(d.items)) setMyRequests(d.items as ChangeRequest[]);
+      })
+      .catch(() => undefined);
+  };
+
+  useEffect(() => {
+    if (!accountId) return;
+    loadMyRequests();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [accountId]);
+
+  // Danh sách trường học cấp 4 cho yêu cầu chuyển đơn vị
+  useEffect(() => {
+    if (!editOpen || schools.length > 0) return;
+    void fetch("/api/org-units")
+      .then((r) => r.json())
+      .then((d) => {
+        if (d?.ok && Array.isArray(d.units)) {
+          setSchools(
+            (d.units as { id: number; name: string; orgLevel: number; isActive?: boolean }[])
+              .filter((u) => u.orgLevel === 4 && (u.isActive ?? true))
+              .sort((a, b) => a.name.localeCompare(b.name, "vi"))
+              .map((u) => ({ id: u.id, name: u.name })),
+          );
+        }
+      })
+      .catch(() => undefined);
+  }, [editOpen, schools.length]);
+
+  const openEditModal = () => {
+    setEditName(session?.contactPerson ?? "");
+    setEditClass(session?.className ?? "");
+    setEditPosition(session?.contactPosition ?? "");
+    setEditUnitId("");
+    setEditOpen(true);
+    loadMyRequests();
+  };
+
+  const saveBasic = async () => {
+    if (savingBasic) return;
+    setSavingBasic(true);
+    try {
+      const res = await fetch("/api/ho-so", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ contactPerson: editName, className: editClass }),
+      });
+      const data = await res.json().catch(() => null);
+      if (res.ok && data?.ok) {
+        await refreshSession();
+        toast("Đã lưu họ tên và lớp của bạn.", "success");
+      } else {
+        toast(data?.error ?? "Không thể lưu thông tin.", "warning");
+      }
+    } catch {
+      toast("Lỗi kết nối khi lưu thông tin.", "warning");
+    } finally {
+      setSavingBasic(false);
+    }
+  };
+
+  const sendChangeRequest = async (kind: "INFO" | "UNIT") => {
+    const busy = kind === "INFO" ? sendingInfo : sendingUnit;
+    if (busy) return;
+    const setter = kind === "INFO" ? setSendingInfo : setSendingUnit;
+    setter(true);
+    try {
+      const res = await fetch("/api/ho-so/yeu-cau", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(
+          kind === "INFO"
+            ? { kind, contactPosition: editPosition }
+            : { kind, newOrgUnitId: editUnitId || undefined },
+        ),
+      });
+      const data = await res.json().catch(() => null);
+      if (res.ok && data?.ok) {
+        toast(
+          kind === "INFO"
+            ? "Đã gửi yêu cầu chức vụ mới — đơn vị của bạn sẽ xác nhận."
+            : "Đã gửi yêu cầu chuyển đơn vị — đơn vị MỚI sẽ xác nhận.",
+          "success",
+        );
+        loadMyRequests();
+      } else {
+        toast(data?.error ?? "Không thể gửi yêu cầu.", "warning");
+      }
+    } catch {
+      toast("Lỗi kết nối khi gửi yêu cầu.", "warning");
+    } finally {
+      setter(false);
+    }
+  };
 
   if (!session) {
     return (
@@ -98,14 +227,30 @@ export default function TaiKhoanPage() {
                 <p className="mt-1 truncate text-[11px] text-stone-400">
                   {session.email} · @{session.username}
                 </p>
+                {pendingCount > 0 ? (
+                  <span className="mt-1 inline-flex items-center rounded-full bg-amber-100 px-2 py-0.5 text-[10px] font-bold text-amber-800">
+                    {pendingCount} thay đổi đang chờ đơn vị xác nhận
+                  </span>
+                ) : null}
               </div>
-              <button
-                onClick={() => { logout(); router.push("/"); }}
-                className="inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-stone-200 px-3 py-2 text-xs font-semibold text-stone-500 transition-colors hover:border-red-200 hover:bg-red-50 hover:text-red-600"
-                aria-label="Đăng xuất"
-              >
-                <LogOut className="h-3.5 w-3.5" /> Đăng xuất
-              </button>
+              <div className="flex shrink-0 flex-col gap-1.5">
+                {session.role === "DOAN_VIEN" ? (
+                  <button
+                    onClick={openEditModal}
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-blue-200 bg-blue-50 px-3 py-2 text-xs font-semibold text-blue-700 transition-colors hover:bg-blue-100"
+                    aria-label="Sửa thông tin"
+                  >
+                    <Pencil className="h-3.5 w-3.5" /> Sửa thông tin
+                  </button>
+                ) : null}
+                <button
+                  onClick={() => { logout(); router.push("/"); }}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-stone-200 px-3 py-2 text-xs font-semibold text-stone-500 transition-colors hover:border-red-200 hover:bg-red-50 hover:text-red-600"
+                  aria-label="Đăng xuất"
+                >
+                  <LogOut className="h-3.5 w-3.5" /> Đăng xuất
+                </button>
+              </div>
             </CardBody>
           </Card>
 
@@ -149,64 +294,64 @@ export default function TaiKhoanPage() {
                 href="/dien-dan"
                 className="flex items-center justify-between rounded-xl p-2.5 transition-colors hover:bg-stone-50 border border-stone-100"
               >
-                <div className="flex items-center gap-2.5">
-                  <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-teal-50 text-teal-600">
+                <div className="flex min-w-0 items-center gap-2.5">
+                  <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-teal-50 text-teal-600">
                     <MessagesSquare className="h-4 w-4" />
                   </span>
-                  <div>
-                    <p className="text-xs font-bold text-stone-800">Diễn đàn ẩn danh</p>
-                    <p className="text-[11px] text-stone-400">Chia sẻ tâm tư, câu chuyện học đường</p>
+                  <div className="min-w-0">
+                    <p className="truncate text-xs font-bold text-stone-800">Diễn đàn ẩn danh</p>
+                    <p className="truncate text-[11px] text-stone-400">Chia sẻ tâm tư, câu chuyện học đường</p>
                   </div>
                 </div>
-                <ArrowRight className="h-3.5 w-3.5 text-stone-400" />
+                <ArrowRight className="h-3.5 w-3.5 shrink-0 text-stone-400" />
               </Link>
 
               <Link
                 href="/du-an-tinh-nguyen"
                 className="flex items-center justify-between rounded-xl p-2.5 transition-colors hover:bg-stone-50 border border-stone-100"
               >
-                <div className="flex items-center gap-2.5">
-                  <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-emerald-50 text-emerald-600">
+                <div className="flex min-w-0 items-center gap-2.5">
+                  <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-emerald-50 text-emerald-600">
                     <HeartHandshake className="h-4 w-4" />
                   </span>
-                  <div>
-                    <p className="text-xs font-bold text-stone-800">Dự án tình nguyện</p>
-                    <p className="text-[11px] text-stone-400">Gửi &amp; tham gia dự án cộng đồng</p>
+                  <div className="min-w-0">
+                    <p className="truncate text-xs font-bold text-stone-800">Dự án tình nguyện</p>
+                    <p className="truncate text-[11px] text-stone-400">Gửi &amp; tham gia dự án cộng đồng</p>
                   </div>
                 </div>
-                <ArrowRight className="h-3.5 w-3.5 text-stone-400" />
+                <ArrowRight className="h-3.5 w-3.5 shrink-0 text-stone-400" />
               </Link>
 
               <Link
                 href="/phan-anh"
                 className="flex items-center justify-between rounded-xl p-2.5 transition-colors hover:bg-stone-50 border border-stone-100"
               >
-                <div className="flex items-center gap-2.5">
-                  <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-amber-50 text-amber-600">
+                <div className="flex min-w-0 items-center gap-2.5">
+                  <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-amber-50 text-amber-600">
                     <MessageSquareQuote className="h-4 w-4" />
                   </span>
-                  <div>
-                    <p className="text-xs font-bold text-stone-800">Phản ánh &amp; Khiếu nại</p>
-                    <p className="text-[11px] text-stone-400">Bạo lực học đường, an toàn, tâm tư</p>
+                  <div className="min-w-0">
+                    <p className="truncate text-xs font-bold text-stone-800">Phản ánh &amp; Khiếu nại</p>
+                    <p className="truncate text-[11px] text-stone-400">Bạo lực học đường, an toàn, tâm tư</p>
                   </div>
                 </div>
-                <ArrowRight className="h-3.5 w-3.5 text-stone-400" />
+                <ArrowRight className="h-3.5 w-3.5 shrink-0 text-stone-400" />
               </Link>
 
               <Link
                 href="/binh-chon-hs3t"
                 className="flex items-center justify-between rounded-xl p-2.5 transition-colors hover:bg-stone-50 border border-stone-100"
               >
-                <div className="flex items-center gap-2.5">
-                  <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-indigo-50 text-indigo-600">
+                <div className="flex min-w-0 items-center gap-2.5">
+                  <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-indigo-50 text-indigo-600">
                     <Award className="h-4 w-4" />
                   </span>
-                  <div>
-                    <p className="text-xs font-bold text-stone-800">Bình chọn Học sinh 3 tốt</p>
-                    <p className="text-[11px] text-stone-400">Bình chọn &amp; gửi gương tiêu biểu</p>
+                  <div className="min-w-0">
+                    <p className="truncate text-xs font-bold text-stone-800">Bình chọn Học sinh 3 tốt</p>
+                    <p className="truncate text-[11px] text-stone-400">Bình chọn &amp; gửi gương tiêu biểu</p>
                   </div>
                 </div>
-                <ArrowRight className="h-3.5 w-3.5 text-stone-400" />
+                <ArrowRight className="h-3.5 w-3.5 shrink-0 text-stone-400" />
               </Link>
             </CardBody>
           </Card>
@@ -347,6 +492,124 @@ export default function TaiKhoanPage() {
           </Card>
         </div>
       </div>
+
+      {/* ===== Modal Sửa thông tin cá nhân qua xác nhận đơn vị ===== */}
+      <Modal open={editOpen} onClose={() => setEditOpen(false)} title="Sửa thông tin cá nhân">
+        <div className="space-y-5">
+          {/* Lưu ngay */}
+          <div className="rounded-xl border border-stone-200 p-3.5">
+            <p className="text-xs font-bold text-stone-800">Họ tên &amp; lớp</p>
+            <p className="mt-0.5 text-[11px] text-stone-400">Lưu áp dụng ngay, không cần xác nhận.</p>
+            <div className="mt-3 grid gap-3 sm:grid-cols-2">
+              <Field label="Họ và tên">
+                <Input value={editName} onChange={(e) => setEditName(e.target.value)} maxLength={150} />
+              </Field>
+              <Field label="Lớp / Chi đoàn">
+                <Input value={editClass} onChange={(e) => setEditClass(e.target.value)} maxLength={100} placeholder="12A1" />
+              </Field>
+            </div>
+            <div className="mt-2 flex justify-end">
+              <Button size="sm" onClick={saveBasic} disabled={savingBasic}>
+                {savingBasic ? <Loader2 className="h-4 w-4 animate-spin" /> : "Lưu ngay"}
+              </Button>
+            </div>
+          </div>
+
+          {/* Chức vụ — đơn vị hiện tại xác nhận */}
+          <div className="rounded-xl border border-amber-200 bg-amber-50/50 p-3.5">
+            <p className="text-xs font-bold text-stone-800">Chức vụ trong Đoàn</p>
+            <p className="mt-0.5 text-[11px] text-amber-700">
+              Chức vụ mới chỉ hiển thị sau khi đơn vị hiện tại của bạn xác nhận.
+            </p>
+            <div className="mt-3 flex flex-wrap items-end gap-2">
+              <div className="min-w-0 flex-1">
+                <Field label="Chức vụ mới">
+                  <Input
+                    value={editPosition}
+                    onChange={(e) => setEditPosition(e.target.value)}
+                    maxLength={150}
+                    placeholder="Ủy viên BCH Chi đoàn..."
+                  />
+                </Field>
+              </div>
+              <Button
+                size="sm"
+                variant="outline"
+                onClick={() => sendChangeRequest("INFO")}
+                disabled={sendingInfo || !editPosition.trim()}
+              >
+                {sendingInfo ? <Loader2 className="h-4 w-4 animate-spin" /> : "Gửi xác nhận đơn vị"}
+              </Button>
+            </div>
+          </div>
+
+          {/* Chuyển đơn vị — đơn vị mới xác nhận */}
+          <div className="rounded-xl border border-blue-200 bg-blue-50/50 p-3.5">
+            <p className="text-xs font-bold text-stone-800">Chuyển trường / đơn vị</p>
+            <p className="mt-0.5 text-[11px] text-blue-700">
+              Yêu cầu chuyển chỉ hiển thị sau khi ĐOÀN TRƯỜNG MỚI xác nhận. Đơn vị chưa có tài khoản riêng thì Ban
+              Trung ương duyệt.
+            </p>
+            <div className="mt-3 flex flex-wrap items-end gap-2">
+              <div className="min-w-0 flex-1">
+                <Field label="Đơn vị mới">
+                  <select
+                    value={editUnitId}
+                    onChange={(e) => setEditUnitId(e.target.value ? Number(e.target.value) : "")}
+                    className="w-full rounded-lg border border-stone-200 bg-white py-2 px-3 text-sm text-stone-800 focus:border-blue-600 focus:outline-none"
+                  >
+                    <option value="">-- Chọn trường / đơn vị mới --</option>
+                    {schools.map((s) => (
+                      <option key={s.id} value={s.id}>
+                        {s.name}
+                      </option>
+                    ))}
+                  </select>
+                </Field>
+              </div>
+              <Button
+                size="sm"
+                variant="outline"
+                onClick={() => sendChangeRequest("UNIT")}
+                disabled={sendingUnit || !editUnitId}
+              >
+                {sendingUnit ? <Loader2 className="h-4 w-4 animate-spin" /> : "Gửi yêu cầu chuyển đơn vị"}
+              </Button>
+            </div>
+          </div>
+
+          {/* Danh sách yêu cầu đã gửi */}
+          <div>
+            <p className="text-xs font-bold text-stone-800">Yêu cầu của tôi</p>
+            {myRequests.length === 0 ? (
+              <p className="mt-1 text-[11px] text-stone-400">Chưa có yêu cầu nào được gửi.</p>
+            ) : (
+              <ul className="mt-1.5 space-y-1.5">
+                {myRequests.map((r) => (
+                  <li key={r.id} className="flex flex-wrap items-center gap-2 rounded-lg bg-stone-50 px-3 py-2">
+                    <div className="min-w-0 flex-1">
+                      <p className="truncate text-xs font-medium text-stone-800">
+                        {r.kind === "INFO" ? `Chức vụ mới: ${r.newContactPosition}` : `Chuyển sang ${r.newOrgUnitName}`}
+                      </p>
+                      <p className="text-[11px] text-stone-400">
+                        {mounted ? relTime(r.createdAt) : formatDate(r.createdAt)}
+                        {r.status === "REJECTED" && r.rejectReason ? ` · Lý do từ chối: ${r.rejectReason}` : ""}
+                      </p>
+                    </div>
+                    {r.status === "PENDING" ? (
+                      <Badge tone="yellow">Chờ đơn vị xác nhận</Badge>
+                    ) : r.status === "APPROVED" ? (
+                      <Badge tone="green">Đã xác nhận</Badge>
+                    ) : (
+                      <Badge tone="red">Không được duyệt</Badge>
+                    )}
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
+        </div>
+      </Modal>
     </div>
   );
 }

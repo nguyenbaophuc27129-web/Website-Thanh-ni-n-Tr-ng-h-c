@@ -2,6 +2,7 @@ import { query } from "@/lib/db";
 import { moderateWithAI } from "@/lib/server/moderation-prompt";
 import { ruleModerate } from "@/lib/ai-moderation";
 import { hasPerm } from "@/lib/permissions";
+import { CONTRIBUTION_POINTS } from "@/types";
 import type { SessionDto } from "@/lib/server/auth";
 import type { BinhChonStory, ModerationResult, UnitStory, VoteCampaign } from "@/types";
 
@@ -303,4 +304,55 @@ export function scopeClause(scope: AdminScope, params: unknown[], alias = "schoo
   if (scope.all) return "TRUE";
   params.push(`${scope.pathPrefix}%`);
   return `${alias}.path LIKE $${params.length}`;
+}
+
+/**
+ * Cộng điểm đóng góp cho bài dự thi bình chọn HS3T ĐÃ DUYỆT gắn với tài khoản —
+ * chạy idempotent (mỗi bài chỉ cộng 1 lần, NOT EXISTS theo account+kind+ref).
+ * Gọi ở 3 chỗ để "cộng bù" đầy đủ (góp ý 01/12/2026):
+ *  1. duyệt bài HS3T (bài có account_id),
+ *  2. đăng ký đoàn viên khi liên kết Gmail đã gửi bài (linkGmailSubmissions),
+ *  3. chủ bài vào cổng bình chọn/công cụ có session (bù cho TK đăng ký từ trước đó).
+ * Trả về số bài vừa được cộng.
+ */
+export async function awardApprovedStoryPoints(accountId: number): Promise<number> {
+  if (!Number.isInteger(accountId) || accountId <= 0) return 0;
+  try {
+    const rows = await query<{ ref_id: number; student_name: string }>(
+      `WITH awarded AS (
+         INSERT INTO contribution_logs (account_id, contribution_kind, ref_id, ref_title, points)
+         SELECT s.account_id, 'HS3T', s.id,
+                'Bài dự thi bình chọn HS3T — ' || s.student_name,
+                $1
+           FROM hs3t_stories s
+          WHERE s.account_id = $2 AND s.status = 'APPROVED'
+            AND NOT EXISTS (
+              SELECT 1 FROM contribution_logs c
+               WHERE c.account_id = s.account_id
+                 AND c.contribution_kind = 'HS3T'
+                 AND c.ref_id = s.id)
+         RETURNING s.id AS ref_id, s.student_name
+       )
+       SELECT ref_id, student_name FROM awarded`,
+      [CONTRIBUTION_POINTS.HS3T, accountId],
+    );
+    if (rows.length === 0) return 0;
+    const points = rows.length * CONTRIBUTION_POINTS.HS3T;
+    await query(
+      `INSERT INTO notifications (recipient_account_id, notification_type, title, message, ref_type, ref_id, link_url)
+       VALUES ($1, 'CONTRIBUTION_APPROVED', $2, $3, 'HS3T_STORY', $4, '/binh-chon-hs3t')`,
+      [
+        accountId,
+        `Bài dự thi bình chọn HS3T được cộng điểm (+${points})`,
+        rows.length === 1
+          ? `Bài dự thi "${rows[0].student_name}" đã được duyệt. Bạn được cộng ${points} điểm đóng góp.`
+          : `${rows.length} bài dự thi bình chọn HS3T của bạn đã được duyệt. Bạn được cộng bù ${points} điểm đóng góp.`,
+        rows[0]?.ref_id ?? null,
+      ],
+    ).catch(() => undefined);
+    return rows.length;
+  } catch (err) {
+    console.warn("[TNTH][BINH-CHON] Cộng điểm bài dự thi lỗi:", err instanceof Error ? err.message : err);
+    return 0;
+  }
 }

@@ -152,6 +152,7 @@ export type AdminPatchAction =
   | { action: "honor"; id: number; honorLevel: "TRUONG" | "TINH" | "TW_DE_CU" }
   | { action: "reject"; id: number; reason: string }
   | { action: "delete"; id: number }
+  | { action: "position"; id: number; position: string }
   | {
       action: "campaign";
       /** Loại chiến dịch — mặc định HS3T */

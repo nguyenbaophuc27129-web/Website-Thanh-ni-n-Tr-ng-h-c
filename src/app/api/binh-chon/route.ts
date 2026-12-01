@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { dbEnabled, query } from "@/lib/db";
 import { SESSION_COOKIE, sessionFromToken } from "@/lib/server/auth";
 import {
+  awardApprovedStoryPoints,
   campaignOpenNow,
   dataUrlGuard,
   getActiveCampaign,
@@ -50,6 +51,12 @@ export async function GET(request: NextRequest) {
     const campaign = await getActiveCampaign("HS3T");
     if (!campaign) {
       return NextResponse.json({ ok: false, error: "NO_CAMPAIGN" }, { status: 404 });
+    }
+
+    // Cộng bù điểm cho bài dự thi đã duyệt gắn với tài khoản — idempotent, chạy ngầm
+    // (góp ý 01/12/2026: gương gửi bài bằng Gmail rồi đăng ký TK cùng Gmail chưa được cộng điểm)
+    if (session) {
+      void awardApprovedStoryPoints(Number(session.accountId));
     }
 
     if (storyId) {

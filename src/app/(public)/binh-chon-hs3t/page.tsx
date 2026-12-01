@@ -37,6 +37,7 @@ import {
   ShieldCheck,
   Clock3,
   MailCheck,
+  X,
 } from "lucide-react";
 import { useAuth } from "@/lib/auth-context";
 import { useToast } from "@/lib/toast-context";
@@ -61,11 +62,13 @@ import { cn } from "@/lib/utils";
 const HONOR_GROUPS = ["TRUONG", "TINH", "TW_DE_CU"] as const;
 type HonorKey = (typeof HONOR_GROUPS)[number];
 
-/** 3 hạng mục bình chọn tách biệt — wording theo chỉ đạo lãnh đạo (không trộn để "đánh nhau") */
-const HONOR_CATEGORIES: { key: HonorKey; chip: string; title: string; hint: string }[] = [
-  { key: "TRUONG", chip: "Hạng mục 1", title: "Gương đạt danh hiệu cấp trường", hint: "Học sinh đã đạt danh hiệu 3 tốt do trường công nhận" },
-  { key: "TINH", chip: "Hạng mục 2", title: "Gương đạt danh hiệu cấp tỉnh", hint: "Học sinh đã đạt danh hiệu 3 tốt do tỉnh, thành đoàn công nhận" },
-  { key: "TW_DE_CU", chip: "Hạng mục 3", title: "Gương đề cử đạt danh hiệu cấp TW", hint: "Hồ sơ được đơn vị đề cử xét danh hiệu cấp Trung ương (chưa xét xong)" },
+/** 3 hạng mục bình chọn tách biệt — wording theo chỉ đạo lãnh đạo (không trộn để "đánh nhau")
+ *  Thứ tự TW → Tỉnh → Trường (chỉ đạo 01/12/2026): nhóm cao nhất lên trước, id anchor để
+ *  mũi tên ở HonorBoard bấm xuống đúng bảng. */
+const HONOR_CATEGORIES: { key: HonorKey; chip: string; title: string; hint: string; anchorId: string }[] = [
+  { key: "TW_DE_CU", chip: "Hạng mục 1", title: "Gương đề cử đạt danh hiệu cấp TW", hint: "Hồ sơ được đơn vị đề cử xét danh hiệu cấp Trung ương (chưa xét xong)", anchorId: "hang-muc-tw-de-cu" },
+  { key: "TINH", chip: "Hạng mục 2", title: "Gương đạt danh hiệu cấp tỉnh", hint: "Học sinh đã đạt danh hiệu 3 tốt do tỉnh, thành đoàn công nhận", anchorId: "hang-muc-tinh" },
+  { key: "TRUONG", chip: "Hạng mục 3", title: "Gương đạt danh hiệu cấp trường", hint: "Học sinh đã đạt danh hiệu 3 tốt do trường công nhận", anchorId: "hang-muc-truong" },
 ];
 
 /** Client ID Google Identity Services (env NEXT_PUBLIC_GOOGLE_CLIENT_ID) */
@@ -150,6 +153,8 @@ export default function BinhChonHs3tPage() {
   const [withdrawing, setWithdrawing] = useState(false);
   /** Các bài đang gửi phiếu lên server — khoá nút NGAY khi bấm, chặn bấm trùng */
   const [votingIds, setVotingIds] = useState<number[]>([]);
+  /** Lightbox phóng to ảnh hồ sơ (chính + bộ sưu tập) kèm chú thích của ảnh (góp ý 01/12/2026) */
+  const [photoLightbox, setPhotoLightbox] = useState<{ dataUrl: string; caption?: string; alt: string } | null>(null);
   /** Nguồn định danh phiếu của tôi: "account" (TK đăng nhập — khoá 1 TK/1 phiếu) | "gmail" (khách — cho đổi Gmail bầu tiếp) */
   const [voteKind, setVoteKind] = useState<"account" | "gmail" | null>(null);
 
@@ -768,7 +773,8 @@ export default function BinhChonHs3tPage() {
               return (
                 <div
                   key={cat.key}
-                  className="mt-9 overflow-hidden rounded-[24px] border border-[#F26522]/25 bg-white shadow-[0_10px_36px_rgba(193,73,26,0.08)]"
+                  id={cat.anchorId}
+                  className="mt-9 scroll-mt-24 overflow-hidden rounded-[24px] border border-[#F26522]/25 bg-white shadow-[0_10px_36px_rgba(193,73,26,0.08)]"
                 >
                   {/* Đầu hạng mục */}
                   <div className="flex flex-wrap items-center gap-3 border-b border-[#F26522]/15 px-5 py-4" style={{ background: "linear-gradient(135deg, #FFF1E4 0%, #FFF9F2 100%)" }}>
@@ -978,7 +984,7 @@ export default function BinhChonHs3tPage() {
               ? "Xác thực Gmail khác để bình chọn tiếp"
               : "Xác thực Gmail để bình chọn"
         }
-        className="max-w-md"
+        className="max-w-lg"
       >
         <div className="space-y-4 text-center">
           <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-2xl bg-gradient-to-br from-[#F26522] to-[#C4161C] text-white shadow-md">
@@ -1019,7 +1025,8 @@ export default function BinhChonHs3tPage() {
               Gmail đang dùng: <strong className="text-[#C4161C]">{googleEmail}</strong>
             </p>
           ) : null}
-          <div ref={gBtnRef} className="flex min-h-11 justify-center" />
+          {/* Khung đủ rộng cho nút Google render nguyên kích thước (không bị cắt/mờ — góp ý 28/11) */}
+          <div ref={gBtnRef} className="flex min-h-14 w-full items-center justify-center py-1" />
           <p className="text-[11px] text-stone-400">
             Chưa có Google button? Đợi nút tải xong rồi thử lại.
           </p>
@@ -1093,11 +1100,13 @@ export default function BinhChonHs3tPage() {
                   <img
                     src={detail.photoDataUrl ?? detail.photoThumbDataUrl}
                     alt={`Ảnh của ${detail.studentName}`}
-                    className="max-h-72 w-full rounded-xl object-contain bg-stone-900/5 mx-auto"
+                    className="max-h-72 w-full rounded-xl object-contain bg-stone-900/5 mx-auto cursor-zoom-in"
+                    onClick={() => setPhotoLightbox({ dataUrl: detail.photoDataUrl ?? detail.photoThumbDataUrl, alt: `Ảnh của ${detail.studentName}` })}
                   />
                 </div>
 
-                {/* Bộ sưu tập 3 ảnh kèm caption tự do (YCCN 12/11/2026) — chỉ endpoint detail trả */}
+                {/* Bộ sưu tập 3 ảnh kèm caption tự do (YCCN 12/11/2026) — chỉ endpoint detail trả.
+                    Bấm ảnh → phóng to lightbox kèm chú thích (comment) của ảnh đó (góp ý 01/12/2026) */}
                 {(detail.gallery?.length ?? 0) > 0 ? (
                   <div className="grid grid-cols-3 gap-2">
                     {detail.gallery!.map((g, gi) => (
@@ -1106,8 +1115,9 @@ export default function BinhChonHs3tPage() {
                         <img
                           src={g.dataUrl}
                           alt={`Ảnh ${gi + 1} của ${detail.studentName}`}
-                          className="h-24 w-full rounded-lg border border-[#F26522]/25 bg-white object-cover shadow-2xs"
+                          className="h-24 w-full cursor-zoom-in rounded-lg border border-[#F26522]/25 bg-white object-cover shadow-2xs transition-transform hover:scale-[1.02]"
                           loading="lazy"
+                          onClick={() => setPhotoLightbox({ dataUrl: g.dataUrl, caption: g.caption, alt: `Ảnh ${gi + 1} của ${detail.studentName}` })}
                         />
                         {g.caption ? (
                           <figcaption className="line-clamp-2 text-center text-[10px] leading-snug text-stone-500">
@@ -1142,8 +1152,11 @@ export default function BinhChonHs3tPage() {
                   ) : null}
 
                   {detail.quote ? (
-                    <div className="mt-2 rounded-lg border-l-3 border-[#F26522]/60 bg-[#FFF6EE] p-2.5 text-xs italic text-stone-700 shadow-2xs">
-                      &ldquo;{detail.quote}&rdquo;
+                    <div
+                      className="mt-2 rounded-lg border-l-3 border-[#F26522]/60 bg-[#FFF6EE] p-2.5 text-xs italic text-stone-700 shadow-2xs"
+                      title={detail.quote}
+                    >
+                      <span className="line-clamp-3">&ldquo;{detail.quote}&rdquo;</span>
                     </div>
                   ) : null}
                 </div>
@@ -1172,6 +1185,42 @@ export default function BinhChonHs3tPage() {
           );
         })() : null}
       </Modal>
+
+      {/* ═══ Lightbox phóng to ảnh hồ sơ kèm chú thích của ảnh ═══ */}
+      {photoLightbox ? (
+        <div
+          className="fixed inset-0 z-[70] flex items-center justify-center bg-black/80 p-4 backdrop-blur-sm"
+          onClick={() => setPhotoLightbox(null)}
+          role="dialog"
+          aria-modal="true"
+        >
+          <div
+            className="max-h-[90vh] w-full max-w-2xl space-y-2.5"
+            onClick={(e) => e.stopPropagation()}
+          >
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            <img
+              src={photoLightbox.dataUrl}
+              alt={photoLightbox.alt}
+              className="mx-auto max-h-[76vh] w-auto max-w-full rounded-2xl border-2 border-[#F26522]/40 object-contain shadow-2xl"
+            />
+            {photoLightbox.caption ? (
+              <p className="mx-auto max-w-xl rounded-xl bg-white/95 px-4 py-2.5 text-center text-xs italic leading-relaxed text-stone-700 shadow-lg">
+                &ldquo;{photoLightbox.caption}&rdquo;
+              </p>
+            ) : null}
+            <div className="flex justify-center">
+              <button
+                type="button"
+                onClick={() => setPhotoLightbox(null)}
+                className="inline-flex items-center gap-1.5 rounded-full bg-white/95 px-4 py-2 text-xs font-bold text-stone-700 shadow-lg transition-colors hover:bg-white"
+              >
+                <X className="h-3.5 w-3.5" /> Đóng
+              </button>
+            </div>
+          </div>
+        </div>
+      ) : null}
 
       {/* Overlay chi tiết đang tải ảnh full */}
       {detailLoading ? (

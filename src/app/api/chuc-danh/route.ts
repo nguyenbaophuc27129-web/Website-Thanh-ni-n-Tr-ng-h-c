@@ -38,12 +38,11 @@ async function fullAdmin(request: NextRequest) {
   return hasPerm(perms, "*") ? session : null;
 }
 
-/** GET /api/chuc-danh — danh sách chức danh (đăng nhập) */
+/** GET /api/chuc-danh — danh mục chức danh TW (chỉ TW toàn quyền — góp ý 01/12/2026: tỉnh trở xuống không xem chức danh TW) */
 export async function GET(request: NextRequest) {
   if (!dbEnabled()) return NextResponse.json({ ok: false, error: "DB_UNAVAILABLE" }, { status: 503 });
-  const token = request.cookies.get(SESSION_COOKIE)?.value;
-  const session = token ? await sessionFromToken(token) : null;
-  if (!session) return NextResponse.json({ ok: false, error: "YÊU CẦU ĐĂNG NHẬP" }, { status: 401 });
+  const admin = await fullAdmin(request);
+  if (!admin) return NextResponse.json({ ok: false, error: "CHỈ QUẢN TRỊ TW TOÀN QUYỀN" }, { status: 403 });
 
   const rows = await query<ChucDanhRow>(
     "SELECT id, name, description, is_active, display_order FROM chuc_danh ORDER BY is_active DESC, display_order, id",

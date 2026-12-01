@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState, useCallback } from "react";
+import Link from "next/link";
 import {
   Award,
   Search,
@@ -108,6 +109,13 @@ export default function QuanTriDeCuPage() {
             Tiếp nhận, kiểm duyệt và phê duyệt hồ sơ đề cử nhân tài từ các tổ chức Đoàn trường
           </p>
         </div>
+        {/* Đề cử trực tiếp (góp ý 01/12/2026: tỉnh trở xuống được đề cử nhân tài trẻ) */}
+        <Link
+          href="/nhan-tai/de-cu"
+          className="inline-flex items-center gap-2 rounded-lg bg-blue-700 px-4 py-2.5 text-sm font-semibold text-white shadow-sm transition-colors hover:bg-blue-800"
+        >
+          <Sparkles className="h-4 w-4" /> Đề cử nhân tài trẻ
+        </Link>
       </div>
 
       {/* 4 thẻ thống kê */}

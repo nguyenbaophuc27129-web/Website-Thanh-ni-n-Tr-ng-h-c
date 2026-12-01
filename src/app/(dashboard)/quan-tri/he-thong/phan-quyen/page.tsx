@@ -25,6 +25,7 @@ import {
 } from "lucide-react";
 import { useStore } from "@/lib/store-context";
 import { useAuth, type Role } from "@/lib/auth-context";
+import { effectivePermissions } from "@/lib/permissions";
 import { useToast } from "@/lib/toast-context";
 import { Card, CardBody, CardHeader } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
@@ -218,6 +219,9 @@ export default function PhanQuyenVaTaiKhoanPage() {
   const [importing, setImporting] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
+  // Chỉ TW toàn quyền được xem/quản trị Danh mục chức danh (góp ý 01/12/2026: tỉnh trở xuống không xem chức danh TW)
+  const isTwFullAdmin = Boolean(session && effectivePermissions(session).includes("*"));
+
   // Tải danh mục Chức danh động từ backend
   const loadNametags = async () => {
     setLoadingNametags(true);
@@ -235,9 +239,13 @@ export default function PhanQuyenVaTaiKhoanPage() {
   };
 
   useEffect(() => {
-    loadNametags();
     void store.refreshAccounts();
   }, []);
+
+  // Chỉ tải danh mục chức danh khi là TW toàn quyền (API GET chặn từ 01/12/2026)
+  useEffect(() => {
+    if (isTwFullAdmin) void loadNametags();
+  }, [isTwFullAdmin]);
 
   // Phạm vi quản trị theo tài khoản đăng nhập
   const scope = useMemo(() => (session ? store.scopeIds(session) : []), [session, store]);
@@ -1039,16 +1047,18 @@ export default function PhanQuyenVaTaiKhoanPage() {
           <FileSpreadsheet className="h-4 w-4" /> Danh sách tài khoản đơn vị ({unitStats.withAccount}/{unitStats.total})
         </button>
 
-        <button
-          onClick={() => setActiveTab("nametags")}
-          className={`flex items-center gap-2 border-b-2 px-4 py-3 text-sm font-semibold transition-colors ${
-            activeTab === "nametags"
-              ? "border-blue-700 text-blue-800"
-              : "border-transparent text-stone-500 hover:text-stone-800"
-          }`}
-        >
-          Danh mục Chức danh ({availableNametags.length})
-        </button>
+        {isTwFullAdmin && (
+          <button
+            onClick={() => setActiveTab("nametags")}
+            className={`flex items-center gap-2 border-b-2 px-4 py-3 text-sm font-semibold transition-colors ${
+              activeTab === "nametags"
+                ? "border-blue-700 text-blue-800"
+                : "border-transparent text-stone-500 hover:text-stone-800"
+            }`}
+          >
+            Danh mục Chức danh ({availableNametags.length})
+          </button>
+        )}
       </div>
 
       {/* ==============================================================
@@ -1368,7 +1378,7 @@ export default function PhanQuyenVaTaiKhoanPage() {
               <div className="rounded-lg bg-white/90 p-3 border border-sky-100 space-y-1">
                 <div className="flex items-center gap-1.5 font-bold text-sky-900">
                   <span className="flex h-5 w-5 items-center justify-center rounded-full bg-blue-100 text-[11px] text-blue-800">1</span>
-                  <span>Cấp cơ sở (Đoàn Trường)</span>
+                  <span>Đoàn trực thuộc cấp cơ sở</span>
                 </div>
                 <p className="text-stone-600 text-[11.5px]">
                   Cập nhật hoạt động, nhiệm vụ, dự án tình nguyện và hồ sơ Học sinh 3 tốt của trường; duyệt danh sách Đoàn viên trong trường.
@@ -1378,7 +1388,7 @@ export default function PhanQuyenVaTaiKhoanPage() {
               <div className="rounded-lg bg-white/90 p-3 border border-sky-100 space-y-1">
                 <div className="flex items-center gap-1.5 font-bold text-sky-900">
                   <span className="flex h-5 w-5 items-center justify-center rounded-full bg-purple-100 text-[11px] text-purple-800">2</span>
-                  <span>Cấp trên trực tiếp (Phường/Xã/Huyện)</span>
+                  <span>Đoàn cơ sở (phường, xã, đặc khu và tương đương)</span>
                 </div>
                 <p className="text-stone-600 text-[11.5px]">
                   Theo dõi, tổng hợp và <b>xác nhận kết quả</b> thực hiện nhiệm vụ, chỉ tiêu của các cơ sở trực thuộc để đánh giá, thi đua.
@@ -1658,7 +1668,7 @@ export default function PhanQuyenVaTaiKhoanPage() {
         </div>
       )}
 
-      {activeTab === "nametags" && (
+      {activeTab === "nametags" && isTwFullAdmin && (
         <div className="space-y-4">
           <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
             <div>
@@ -1858,28 +1868,30 @@ export default function PhanQuyenVaTaiKhoanPage() {
             </Field>
           </div>
 
-          <Field label="Chức danh đảm nhận">
-            <div className="space-y-2">
-              <select
-                value={editForm.chucDanh}
-                onChange={(e) => setEditForm((prev) => ({ ...prev, chucDanh: e.target.value }))}
-                className="w-full rounded-lg border border-stone-200 bg-white py-2 px-3 text-sm text-stone-800 focus:border-blue-600 focus:outline-none"
-              >
-                <option value="">-- Không gán chức danh --</option>
-                {availableNametags.map((n) => (
-                  <option key={n.name} value={n.name}>
-                    {n.name}
-                  </option>
-                ))}
-              </select>
-              <Input
-                value={editForm.chucDanh}
-                onChange={(e) => setEditForm((prev) => ({ ...prev, chucDanh: e.target.value }))}
-                placeholder="Hoặc tự nhập tên Chức danh..."
-                className="text-xs"
-              />
-            </div>
-          </Field>
+          {isTwFullAdmin && (
+            <Field label="Chức danh đảm nhận">
+              <div className="space-y-2">
+                <select
+                  value={editForm.chucDanh}
+                  onChange={(e) => setEditForm((prev) => ({ ...prev, chucDanh: e.target.value }))}
+                  className="w-full rounded-lg border border-stone-200 bg-white py-2 px-3 text-sm text-stone-800 focus:border-blue-600 focus:outline-none"
+                >
+                  <option value="">-- Không gán chức danh --</option>
+                  {availableNametags.map((n) => (
+                    <option key={n.name} value={n.name}>
+                      {n.name}
+                    </option>
+                  ))}
+                </select>
+                <Input
+                  value={editForm.chucDanh}
+                  onChange={(e) => setEditForm((prev) => ({ ...prev, chucDanh: e.target.value }))}
+                  placeholder="Hoặc tự nhập tên Chức danh..."
+                  className="text-xs"
+                />
+              </div>
+            </Field>
+          )}
 
           {editingAccount?.role === "DOAN_VIEN" && (
             <Field label="Lớp / Chi đoàn">
@@ -2056,20 +2068,22 @@ export default function PhanQuyenVaTaiKhoanPage() {
             </Field>
           </div>
 
-          <Field label="Chức danh đảm nhận">
-            <select
-              value={createForm.chucDanh}
-              onChange={(e) => setCreateForm((prev) => ({ ...prev, chucDanh: e.target.value }))}
-              className="w-full rounded-lg border border-stone-200 bg-white py-2 px-3 text-sm text-stone-800 focus:border-blue-600 focus:outline-none"
-            >
-              <option value="">-- Không gán chức danh --</option>
-              {availableNametags.map((n) => (
-                <option key={n.name} value={n.name}>
-                  {n.name}
-                </option>
-              ))}
-            </select>
-          </Field>
+          {isTwFullAdmin && (
+            <Field label="Chức danh đảm nhận">
+              <select
+                value={createForm.chucDanh}
+                onChange={(e) => setCreateForm((prev) => ({ ...prev, chucDanh: e.target.value }))}
+                className="w-full rounded-lg border border-stone-200 bg-white py-2 px-3 text-sm text-stone-800 focus:border-blue-600 focus:outline-none"
+              >
+                <option value="">-- Không gán chức danh --</option>
+                {availableNametags.map((n) => (
+                  <option key={n.name} value={n.name}>
+                    {n.name}
+                  </option>
+                ))}
+              </select>
+            </Field>
+          )}
 
           <div className="flex justify-end gap-2 pt-4 border-t border-stone-100">
             <Button variant="secondary" onClick={() => setCreateOpen(false)}>
