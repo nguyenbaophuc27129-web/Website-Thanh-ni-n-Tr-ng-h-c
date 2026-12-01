@@ -144,3 +144,36 @@ https://uav.{$DOMAIN:localhost} {
 
 	import access_log
 }
+
+# Web phân công Ban Biên tập (repo riêng tnth-work, container work-web trên mạng tnth_internal).
+# DNS "work" trỏ thẳng IP máy chủ, không qua OneShield → Caddy tự xin chứng chỉ Let's Encrypt.
+# KHÔNG phục vụ /srv/tnth-work/uploads: mọi tệp nội bộ đi qua API có kiểm tra quyền.
+# Khối http:// riêng để không rơi vào khối http:// chung (đang trả web chính không mã hoá).
+http://work.{$DOMAIN:localhost} {
+	redir https://work.{$DOMAIN:localhost}{uri} permanent
+}
+
+https://work.{$DOMAIN:localhost} {
+	tls lienhe@thanhnientruonghoc.io.vn
+
+	encode zstd gzip
+
+	header {
+		X-Content-Type-Options nosniff
+		X-Frame-Options DENY
+		Referrer-Policy strict-origin-when-cross-origin
+		Strict-Transport-Security "max-age=31536000"
+		X-Robots-Tag "noindex, nofollow"
+		-Server
+	}
+
+	request_body {
+		max_size 110MB
+	}
+
+	reverse_proxy work-web:3001 {
+		header_up X-Client-Ip {remote_host}
+	}
+
+	import access_log
+}

@@ -33,6 +33,19 @@ if [[ -d "$uploads_src" ]]; then
   echo "$(date '+%F %T') uploads → $out ($(find "$out" -type f | wc -l) tệp)"
 fi
 
+# Tệp nội bộ của web phân công (tnth-work). Dữ liệu của nó nằm ở schema `work` trong tnth_dev,
+# đã có trong bản dump ở trên.
+work_src=${TNTH_WORK_UPLOADS_DIR:-/srv/tnth-work/uploads}
+if [[ -d "$work_src" ]]; then
+  prev=$(find "$dir" -maxdepth 1 -type d -name 'work-uploads-*' ! -name '*.tmp' | sort | tail -n1)
+  out="$dir/work-uploads-$stamp"
+  rsync -a --delete ${prev:+--link-dest="$prev"} "$work_src/" "$out.tmp/"
+  mv "$out.tmp" "$out"
+  echo "$(date '+%F %T') work-uploads → $out ($(find "$out" -type f | wc -l) tệp)"
+  find "$dir" -maxdepth 1 -type d -name 'work-uploads-*' ! -name '*.tmp' | sort | head -n -"$keep_days" | xargs -r rm -rf
+  find "$dir" -maxdepth 1 -type d -name 'work-uploads-*.tmp' -mmin +120 -exec rm -rf {} +
+fi
+
 find "$dir" -name 'tnth_*-*.dump' -mtime +"$keep_days" -delete
 # rsync -a chép cả mtime của thư mục nguồn → giữ theo số bản (tên có ngày giờ), không theo mtime
 find "$dir" -maxdepth 1 -type d -name 'uploads-*' ! -name '*.tmp' | sort | head -n -"$keep_days" | xargs -r rm -rf
